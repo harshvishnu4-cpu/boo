@@ -67,10 +67,9 @@ The squeak level is the `pitch="+45%"` value in `server.js`.
 
 ## BOO's animations
 
-`public/boo.webp` holds 12 animations, one per row, each cell 312 × 312 pixels with up to 6 frames:
-idle, float, speak, listen, happy, think, surprised, oops, explain, celebrate, sad, sleep.
+`public/boo-character.png` is the updated cream-and-teal character atlas: four rows of four poses (listening/idle, talking, dancing, sleeping). The original `boo.webp` is retained.
 
-The `ANIM` table in `public/index.html` sets each one's frame count and speed. BOO breathes while idle, floats now and then, and falls asleep after 45 seconds with no taps or typing.
+The `ANIM` table in `public/index.html` selects poses while CSS adds continuous floating, swaying, dancing, and breathing. Talking follows voice playback; these are pose animations, not phoneme lip-sync. Tap **Let’s dance** for a six-second dance. Speech and listening take priority. BOO sleeps after 45 seconds without interaction and wakes on interaction. Reduced-motion preferences disable continuous movement and select still poses.
 
 ## Change the Read mode sentences
 

@@ -23,8 +23,19 @@ main{max-width:560px;min-height:100svh;margin:0 auto;padding:12px 16px 16px;disp
 .bubble{position:relative;z-index:1;background:#fff;color:#221a3a;border-radius:20px;padding:10px 18px;font-size:18px;font-weight:700;text-align:center;max-width:100%;min-height:48px}
 .bubble::after{content:"";position:absolute;left:50%;bottom:-8px;width:18px;height:18px;background:#fff;border-radius:3px;transform:translateX(-50%) rotate(45deg);z-index:-1}
 .bubble ins,.msg ins{text-decoration:none;background:#c3f7cf;color:#14532d;border-radius:6px;padding:0 4px;font-weight:800}
-/* BOO is one image of 12 animations x 6 frames; the script moves it to show one frame at a time */
-#boo{display:block;width:min(340px,86vw,46svh);aspect-ratio:1;min-height:0;margin:-8px 0 -6px;padding:0;border:0;border-radius:32px;background:url(/boo.webp) 0 0/600% 1200% no-repeat;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* Four rows of four illustrated poses, with continuous motion between poses. */
+#boo{display:block;width:min(340px,86vw,46svh);aspect-ratio:1;min-height:0;margin:-8px 0 -6px;padding:0;border:0;border-radius:32px;background:url(/boo-character.png) 0 0/400% 400% no-repeat;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#boo{transform-origin:50% 75%;animation:boo-float 3.6s ease-in-out infinite}
+#boo[data-state="listen"]{animation:boo-listen 2.4s ease-in-out infinite}
+#boo[data-state="dance"],#boo[data-state="celebrate"]{animation:boo-dance .65s ease-in-out infinite}
+#boo[data-state="sleep"]{animation:boo-sleep 4.5s ease-in-out infinite}
+#boo[data-state="speak"],#boo[data-state="explain"]{animation:boo-talk .65s ease-in-out infinite}
+@keyframes boo-float{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-9px) rotate(1deg)}}
+@keyframes boo-listen{0%,100%{transform:rotate(-2deg)}50%{transform:translateY(-4px) rotate(2deg)}}
+@keyframes boo-dance{0%,100%{transform:translate(-6px,0) rotate(-6deg)}50%{transform:translate(6px,-12px) rotate(6deg)}}
+@keyframes boo-sleep{0%,100%{transform:translateY(3px) scale(1)}50%{transform:translateY(0) scale(1.025)}}
+@keyframes boo-talk{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+#dance{min-height:36px;padding:4px 16px;background:rgba(255,255,255,.1);font-size:13px;color:#baf5e8}
 .hint{margin:0;min-height:21px;font-size:14px;font-weight:800;color:var(--soft)}
 body.listening .hint{color:#7fe3ee}
 /* Talk mode: pick a situation. Read mode: the sentence to read. */
@@ -72,6 +83,7 @@ body.listening .hint{color:#7fe3ee}
   <div class="bubble" id="bubble" aria-live="polite">Tap me and say anything. I'll copy you — but better!</div>
   <button type="button" id="boo" aria-label="BOO the ghost. Tap to talk."></button>
   <p class="hint" id="hint">Tap BOO to talk</p>
+  <button type="button" id="dance" aria-label="Make BOO dance">Let’s dance ♫</button>
 </section>
 <div class="log" id="log" aria-live="polite"></div>
 <div class="modes" role="group" aria-label="Mode">
@@ -110,10 +122,14 @@ function paintProg(){$('#xp').textContent=prog.xp;$('#streak').textContent=prog.
 paintProg();
 
 /* ---------- BOO's animations ---------- */
-/* Each animation is one row of /boo.webp: [row, frames, frames per second, loops?, still frame for reduced motion] */
-const ANIM={idle:[0,6,6,1,0],float:[1,6,6,1,0],speak:[2,6,10,1,2],listen:[3,4,4,1,0],happy:[4,4,6,1,1],think:[5,4,3,1,2],
-  surprised:[6,3,6,0,0],oops:[7,4,5,0,3],explain:[8,4,4,1,3],celebrate:[9,5,7,1,3],sad:[10,3,2.5,0,1],sleep:[11,3,1.5,1,2]};
-const SHOT_MS={happy:1300,oops:1300,surprised:800,celebrate:2100,sad:1500};   // short reactions, then back to normal
+/* [row, pose sequence, frames per second, loop, reduced-motion pose] */
+const ANIM={idle:[0,[0,0,0,0,0,0,0,3],2,1,0],float:[0,[0,0,0,0,0,0,0,3],2,1,0],
+  speak:[1,[0,1,2,1,3,1],7,1,1],listen:[0,[1,1,0,2,2,0],1.5,1,1],
+  happy:[0,[3,0],2,1,3],think:[0,[1,2],.7,1,1],surprised:[1,[3],1,0,3],
+  oops:[1,[3,0],2,0,0],explain:[1,[0,1,3,2,1],6,1,1],
+  dance:[2,[0,1,2,3,2,1],4,1,2],celebrate:[2,[0,1,2,3],4,1,3],
+  sad:[3,[2],1,0,2],sleep:[3,[0,0,1,1,0,3],.6,1,0]};
+const SHOT_MS={happy:1300,oops:1300,surprised:800,celebrate:2100,sad:1500,dance:6000};
 const STILL=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const anim={hold:null,shot:null,shotEnd:0,talk:null,name:'',since:0,awake:performance.now(),cell:''};
 function wake(){anim.awake=performance.now()}
@@ -123,15 +139,16 @@ function talking(on,how){wake();anim.talk=on?(how||'speak'):null}
 function drawBoo(now){
   if(anim.shot&&now>anim.shotEnd)anim.shot=null;
   const idleFor=now-anim.awake;
-  const name=anim.shot||anim.talk||anim.hold||(idleFor>45000?'sleep':idleFor%10000>7000?'idle':'float');
-  if(name!==anim.name){anim.name=name;anim.since=now}
-  const [row,n,fps,loop,still]=ANIM[name];
-  const i=Math.floor((now-anim.since)*fps/1000),f=STILL?still:loop?i%n:Math.min(i,n-1);
-  const cell=f*20+'% '+(row*100/11)+'%';
+  const name=anim.talk||anim.hold||anim.shot||(idleFor>45000?'sleep':idleFor%10000>7000?'idle':'float');
+  if(name!==anim.name){anim.name=name;anim.since=now;boo.dataset.state=name}
+  const [row,poses,fps,loop,still]=ANIM[name],n=poses.length;
+  const i=Math.floor((now-anim.since)*fps/1000),f=STILL?still:poses[loop?i%n:Math.min(i,n-1)];
+  const cell=(f*100/3)+'% '+(row*100/3)+'%';
   if(cell!==anim.cell){anim.cell=cell;boo.style.backgroundPosition=cell}
   requestAnimationFrame(drawBoo);
 }
 requestAnimationFrame(drawBoo);
+$('#dance').addEventListener('click',()=>mood('dance'));
 addEventListener('pointerdown',wake);addEventListener('keydown',wake);
 function browserSay(text,{pitch=1.3,rate=1,how}={}){
   return new Promise(res=>{
