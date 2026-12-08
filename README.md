@@ -16,7 +16,7 @@ kiki-talk-coach/
 ├── api/               four tiny files Vercel uses to reach server.js
 ├── vercel.json        tells Vercel how to host the project
 ├── public/index.html  the BOO app
-├── public/boo.webp    BOO's animation frames
+├── public/boo-character.webp  BOO's 16 poses
 ├── public/sdk/        Azure's speech library for the browser
 ├── package.json
 ├── .env.example       copy to .env and add your keys
@@ -67,7 +67,7 @@ The squeak level is the `pitch="+45%"` value in `server.js`.
 
 ## BOO's animations
 
-`public/boo-character.png` is the updated cream-and-teal character atlas: four rows of four poses (listening/idle, talking, dancing, sleeping). The original `boo.webp` is retained.
+`public/boo-character.webp` holds BOO, the cream ghost with the teal scarf: four rows of four poses (listening/idle, talking, dancing, sleeping), each in a 320 × 320 pixel cell.
 
 The `ANIM` table in `public/index.html` selects poses while CSS adds continuous floating, swaying, dancing, and breathing. Talking follows voice playback; these are pose animations, not phoneme lip-sync. Tap **Let’s dance** for a six-second dance. Speech and listening take priority. BOO sleeps after 45 seconds without interaction and wakes on interaction. Reduced-motion preferences disable continuous movement and select still poses.
 
