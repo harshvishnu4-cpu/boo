@@ -1,8 +1,10 @@
-// BOO Talk Coach — small Node server.
+// BOO Talk Coach — server side.
 // Keeps your Azure Speech key (and optional Anthropic key) on the server,
 // and gives the browser only what it needs.
 //
-// Start:  npm install   then   npm start   then open http://localhost:3000
+// On your computer:  npm install   then   npm start   then open http://localhost:3000
+// On Vercel: this file is not started as a server. The small files in api/ call api() below,
+// and Vercel serves the public/ folder itself.
 
 const http = require('http');
 const fs = require('fs');
@@ -16,14 +18,9 @@ const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 const BOO_VOICE = process.env.BOO_VOICE || process.env.KIKI_VOICE || 'en-US-AnaNeural';   // a child voice suits a little ghost
 const STT_LANGUAGE = process.env.STT_LANGUAGE || 'en-IN';            // language BOO listens for
 
-if (!SPEECH_KEY || !SPEECH_REGION) {
-  console.error('\n  Missing SPEECH_KEY or SPEECH_REGION. Copy .env.example to .env and fill them in.\n');
-  process.exit(1);
-}
+const READY = !!(SPEECH_KEY && SPEECH_REGION);
 
 const PUBLIC = path.join(__dirname, 'public');
-const SDK = path.join(__dirname, 'node_modules', 'microsoft-cognitiveservices-speech-sdk',
-  'distrib', 'browser', 'microsoft.cognitiveservices.speech.sdk.bundle-min.js');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp' };
 
 // ---------- helpers ----------
@@ -31,16 +28,23 @@ const send = (res, code, body, type = 'application/json') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
+// Vercel hands over the request body already read; a plain Node server gives a stream.
 const readBody = req => new Promise((ok, bad) => {
+  try {
+    const pre = req.body;
+    if (pre !== undefined) return ok(Buffer.isBuffer(pre) || typeof pre === 'string' ? JSON.parse(String(pre) || '{}') : pre || {});
+  } catch (e) { return bad(e); }
   let d = ''; req.on('data', c => { d += c; if (d.length > 20000) { bad(new Error('too big')); req.destroy(); } });
   req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch (e) { bad(e); } });
+  req.on('error', bad);
 });
 const xml = s => String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
 
 // Simple per-IP rate limit so nobody burns your Azure credits.
 const hits = new Map();
 function limited(req, max = 40) {
-  const ip = req.socket.remoteAddress, now = Date.now();
+  // behind Vercel (or any proxy) the visitor's address is in x-forwarded-for
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || '?', now = Date.now();
   const h = (hits.get(ip) || []).filter(t => now - t < 60000);
   h.push(now); hits.set(ip, h);
   return h.length > max;
@@ -103,44 +107,63 @@ async function check(body) {
   return JSON.parse(m[0]);
 }
 
-// ---------- routes ----------
-http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
+// ---------- the four things the page can ask for ----------
+const ROUTES = {
+  async config(req, res) {
+    send(res, 200, { region: SPEECH_REGION, sttLanguage: STT_LANGUAGE, ai: !!ANTHROPIC_API_KEY });
+  },
+  async token(req, res) {
+    if (limited(req)) return send(res, 429, { error: 'slow down' });
+    send(res, 200, { token: await speechToken(), region: SPEECH_REGION });
+  },
+  async tts(req, res) {
+    if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+    if (limited(req)) return send(res, 429, { error: 'slow down' });
+    const { text, squeak } = await readBody(req);
+    if (!text || String(text).length > 600) return send(res, 400, { error: 'text required (max 600 chars)' });
+    send(res, 200, await tts(text, !!squeak), 'audio/mpeg');
+  },
+  async check(req, res) {
+    if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+    if (!ANTHROPIC_API_KEY) return send(res, 501, { error: 'no AI key; page uses offline checks' });
+    if (limited(req, 30)) return send(res, 429, { error: 'slow down' });
+    send(res, 200, await check(await readBody(req)));
+  }
+};
+// Runs one route and never lets an error crash the server.
+async function api(name, req, res) {
   try {
-    if (url.pathname === '/api/config') {
-      return send(res, 200, { region: SPEECH_REGION, sttLanguage: STT_LANGUAGE, ai: !!ANTHROPIC_API_KEY });
-    }
-    if (url.pathname === '/api/token') {
-      if (limited(req)) return send(res, 429, { error: 'slow down' });
-      return send(res, 200, { token: await speechToken(), region: SPEECH_REGION });
-    }
-    if (url.pathname === '/api/tts' && req.method === 'POST') {
-      if (limited(req)) return send(res, 429, { error: 'slow down' });
-      const { text, squeak } = await readBody(req);
-      if (!text || String(text).length > 600) return send(res, 400, { error: 'text required (max 600 chars)' });
-      return send(res, 200, await tts(text, !!squeak), 'audio/mpeg');
-    }
-    if (url.pathname === '/api/check' && req.method === 'POST') {
-      if (!ANTHROPIC_API_KEY) return send(res, 501, { error: 'no AI key; page uses offline checks' });
-      if (limited(req, 30)) return send(res, 429, { error: 'slow down' });
-      return send(res, 200, await check(await readBody(req)));
-    }
-    if (url.pathname === '/sdk/speech.js') {
-      if (!fs.existsSync(SDK)) return send(res, 404, '// Run npm install first', 'text/javascript');
-      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'max-age=86400' });
-      return fs.createReadStream(SDK).pipe(res);
-    }
-    // static files
-    const file = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
-    if (!file.startsWith(PUBLIC)) return send(res, 403, 'no', 'text/plain');
-    fs.readFile(file, (err, data) => {
-      if (err) return send(res, 404, 'Not found', 'text/plain');
-      const type = TYPES[path.extname(file)] || 'application/octet-stream';
-      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': type.startsWith('image/') ? 'max-age=3600' : 'no-store' });
-      res.end(data);
-    });
+    if (!ROUTES[name]) return send(res, 404, { error: 'not found' });
+    if (!READY) return send(res, 503, { error: 'The Azure key is missing on the server. Add SPEECH_KEY and SPEECH_REGION, then restart or redeploy.' });
+    await ROUTES[name](req, res);
   } catch (e) {
     console.error(e.message);
-    send(res, 500, { error: e.message });
+    if (!res.headersSent) send(res, 500, { error: e.message });
   }
-}).listen(PORT, () => console.log(`\n  BOO is ready:  http://localhost:${PORT}\n  Azure region: ${SPEECH_REGION} · Claude grammar check: ${ANTHROPIC_API_KEY ? 'on' : 'off (offline rules)'}\n`));
+}
+
+// ---------- local server: the routes above, plus the files in public/ ----------
+function handler(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const m = url.pathname.match(/^\/api\/(\w+)$/);
+  if (m) return api(m[1], req, res);
+  const file = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
+  if (!file.startsWith(PUBLIC)) return send(res, 403, 'no', 'text/plain');
+  fs.readFile(file, (err, data) => {
+    if (err) return send(res, 404, 'Not found', 'text/plain');
+    const type = TYPES[path.extname(file)] || 'application/octet-stream';
+    const keep = type.startsWith('image/') || url.pathname.startsWith('/sdk/');   // big files that rarely change
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': keep ? 'max-age=3600' : 'no-store' });
+    res.end(data);
+  });
+}
+
+module.exports = { api, handler };
+
+if (require.main === module) {
+  if (!READY) {
+    console.error('\n  Missing SPEECH_KEY or SPEECH_REGION. Copy .env.example to .env and fill them in.\n');
+    process.exit(1);
+  }
+  http.createServer(handler).listen(PORT, () => console.log(`\n  BOO is ready:  http://localhost:${PORT}\n  Azure region: ${SPEECH_REGION} · Claude grammar check: ${ANTHROPIC_API_KEY ? 'on' : 'off (offline rules)'}\n`));
+}

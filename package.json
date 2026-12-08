@@ -4,7 +4,8 @@
   "description": "BOO the ghost: a Talking Tom-style English coach that repeats you with your mistakes fixed. Uses Azure Speech for voice and mic.",
   "main": "server.js",
   "scripts": {
-    "start": "node --env-file=.env server.js"
+    "start": "node --env-file=.env server.js",
+    "update-sdk": "cp node_modules/microsoft-cognitiveservices-speech-sdk/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js public/sdk/speech.js"
   },
   "engines": { "node": ">=20.6" },
   "dependencies": {

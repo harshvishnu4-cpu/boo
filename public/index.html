@@ -365,6 +365,7 @@ let cfg=null;
 const hint=$('#hint');
 function setHint(on){document.body.classList.toggle('listening',on);hint.textContent=on?'Listening… tap BOO to stop':'Tap BOO to talk';boo.setAttribute('aria-label',on?'BOO is listening. Tap to stop.':'BOO the ghost. Tap to talk.')}
 fetch('/api/config').then(r=>r.json()).then(c=>{
+  if(c.error){bubble.textContent=c.error;hint.textContent='';return}
   cfg=c;aiOn=c.ai;
   if(!window.SpeechSDK||!navigator.mediaDevices){bubble.textContent='I need a microphone to hear you. Open me on localhost or an https address.';hint.textContent='';return}
   let rec=null,turn=0,handsFree=false;
@@ -402,7 +403,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
     if(rec||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
     hush();handsFree=true;listen();
   };
-}).catch(()=>{bubble.textContent='Server not running — start it with npm start.';hint.textContent=''});
+}).catch(()=>{bubble.textContent="I can't reach my server. If this is your computer, start it with npm start.";hint.textContent=''});
 }
 </script>
 </body>

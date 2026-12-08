@@ -12,9 +12,12 @@ BOO is a little ghost with headphones that copies what you say, like Talking Tom
 
 ```
 kiki-talk-coach/
-├── server.js          small Node server; your keys stay here, never in the browser
+├── server.js          the server side; your keys stay here, never in the browser
+├── api/               four tiny files Vercel uses to reach server.js
+├── vercel.json        tells Vercel how to host the project
 ├── public/index.html  the BOO app
 ├── public/boo.webp    BOO's animation frames
+├── public/sdk/        Azure's speech library for the browser
 ├── package.json
 ├── .env.example       copy to .env and add your keys
 └── .gitignore         keeps .env and node_modules out of git
@@ -42,6 +45,17 @@ You need Node.js 20.6 or newer (`node -v`).
    ```
 6. Open **http://localhost:3000** and allow microphone access when the browser asks.
 
+## Put BOO online with Vercel
+
+1. Push this folder to GitHub and import the repository in Vercel.
+2. In Vercel, open the project → **Settings → Environment Variables** and add:
+   - `SPEECH_KEY`: your Azure Speech key
+   - `SPEECH_REGION`: for example `centralindia`
+   - `ANTHROPIC_API_KEY`: optional, for smart grammar checks
+3. Redeploy (**Deployments → ⋯ → Redeploy**). Vercel only reads new variables on a new deployment.
+
+Your `.env` file is never uploaded, which is why the keys have to be added in Vercel by hand. If they are missing, BOO's speech bubble says so.
+
 ## Change BOO's voice
 
 Set `BOO_VOICE` in `.env`. Some good options:
@@ -68,4 +82,4 @@ Edit the `SENTENCES` list in `public/index.html`. Keep each one short: Azure onl
 - The microphone only works on `localhost` or an `https://` address.
 - Pronunciation scores use the same Azure Speech key and the same `STT_LANGUAGE`. No extra Azure resource is needed.
 - The server limits how often each user can call it, so one person can't use up your Azure free tier.
-- To put BOO online, deploy this folder to Azure App Service (Node 20 or newer) and add the same values under **Settings → Environment variables**.
+- After upgrading the Azure speech package, run `npm run update-sdk` to refresh the copy in `public/sdk/`.
