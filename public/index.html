@@ -65,6 +65,13 @@ body.listening .hint{color:#7fe3ee}
 .words{font-size:17px;font-weight:600;line-height:1.9;margin:8px 0 0}
 .words .bad{text-decoration:underline wavy #f0b65a 2px;text-underline-offset:4px}
 .words .extra{color:var(--soft);font-style:italic}
+.words .wrong{text-decoration:underline solid var(--bad) 3px;text-underline-offset:4px}
+.words .slip{text-decoration:underline dotted #f0b65a 3px;text-underline-offset:4px}
+.words .extra.error{color:var(--bad)}.words .extra.good{color:var(--lime)}
+.words small{color:var(--bad);font-weight:800;margin-inline-start:4px}
+.marks{margin:6px 0 0;color:var(--soft);font-weight:700}.marks b{color:var(--ink)}
+.fix h4{font-size:13px;margin:10px 0 0;color:var(--soft);font-weight:800}
+.fix h4+ul{margin-top:2px}.fix li .chip{margin:2px 0}
 .modes{display:flex;gap:4px;background:rgba(0,0,0,.28);padding:4px;border-radius:14px}
 .modes button{background:none;padding:4px 20px;min-height:40px;border-radius:10px}
 .modes button[aria-pressed=true]{background:#fff;color:#33276b}
@@ -93,6 +100,7 @@ body.listening .hint{color:#7fe3ee}
 </div>
 </main>
 <script src="/sdk/speech.js"></script>
+<script src="/read-rules.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -241,8 +249,8 @@ function wdiff(a,b){
 }
 
 /* ---------- Azure pronunciation assessment ---------- */
-/* Azure scores how you sounded. In Read mode it also knows the sentence, so it can
-   tell which words you skipped (Omission) or added (Insertion). */
+/* Azure scores how you sounded. In Read mode BOO listens twice at once: one listener knows the
+   sentence, the other does not. read-rules.js combines them using the Read-Aloud Scoring Rules. */
 const SENTENCES=[
  "Good morning! How are you today?",
  "My name is Riya and I study in class eight.",
@@ -263,8 +271,13 @@ function pronOf(result){
     const nb=j.NBest&&j.NBest[0],pa=nb&&nb.PronunciationAssessment;
     if(!pa)return null;
     return{score:num(pa.PronScore??pa.AccuracyScore),accuracy:num(pa.AccuracyScore),fluency:num(pa.FluencyScore),complete:num(pa.CompletenessScore),
-      words:(nb.Words||[]).map(w=>({word:w.Word,score:num(w.PronunciationAssessment&&w.PronunciationAssessment.AccuracyScore),err:(w.PronunciationAssessment&&w.PronunciationAssessment.ErrorType)||'None'}))};
+      words:(nb.Words||[]).map(w=>({word:w.Word,score:num(w.PronunciationAssessment&&w.PronunciationAssessment.AccuracyScore),err:(w.PronunciationAssessment&&w.PronunciationAssessment.ErrorType)||'None',
+        start:Math.round(w.Offset/1e4),end:Math.round((w.Offset+w.Duration)/1e4)}))};   // times in milliseconds
   }catch(e){return null}
+}
+/* the words a result contains, exactly as they were heard, each with its clearness score */
+function wordsOf(result){
+  try{const nb=JSON.parse(result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult)).NBest[0];return(nb.Words||[]).map(w=>({word:w.Word,score:num(w.PronunciationAssessment&&w.PronunciationAssessment.AccuracyScore)}))}catch(e){return[]}
 }
 const scoreLine=pairs=>pairs.filter(p=>p[1]!==null).map(p=>`${p[0]} <b>${p[1]}</b>`).join(' · ');
 const chips=ws=>ws.map(w=>`<button type="button" class="chip" data-w="${esc(w.word)}" aria-label="Hear ${esc(w.word)}">${esc(w.word)}</button>`).join(' ');
@@ -279,37 +292,89 @@ function addPron(p){
   d.innerHTML=`<span>${line}</span>`+(weak.length?`<span>Practise:</span> ${chips(weak)}`:'');
   wireChips(d);log.append(d);
 }
-/* the sentence as you read it: missed words crossed out, unclear words underlined, extra words in brackets */
-function readHTML(p,ref){
-  const R=ref.trim().split(/\s+/),useRef=p.words.filter(w=>w.err!=='Insertion').length===R.length;let k=0;
-  return p.words.map(w=>{
-    if(w.err==='Insertion')return`<span class="extra">(${esc(w.word)})</span>`;
-    const t=esc(useRef?R[k]:w.word);k++;
-    return w.err==='Omission'?`<s>${t}</s>`:w.err==='Mispronunciation'?`<span class="bad">${t}</span>`:t;
-  }).join(' ');
+/* the sentence as you read it: skipped words crossed out, wrong words underlined with what BOO heard,
+   small slips dotted, sounds to practise wavy, and words that are not on the card in brackets */
+function readHTML(r){
+  const extra=i=>r.extras.filter(e=>e.beforeToken===i).map(e=>`<span class="extra ${e.outcome}">(${esc(e.text)})</span>`);
+  const out=[];
+  r.tokens.forEach((t,i)=>{
+    out.push(...extra(i));
+    const w=esc(t.text),heard=t.heard&&t.kind!=='order'?`<small>${esc(t.heard)}</small>`:'';
+    out.push(t.kind==='skip'||t.kind==='stopped'?`<s>${w}</s>`
+      :t.outcome==='error'||t.outcome==='unclear'||t.joined?`<span class="wrong">${w}</span>${heard}`
+      :t.outcome==='minor'?`<span class="slip">${w}</span>${heard}`
+      :t.outcome==='tip'?`<span class="bad">${w}</span>`:w);
+  });
+  return out.concat(extra(r.tokens.length)).join(' ');
 }
 const sayList=ws=>ws.slice(0,3).map(w=>`"${w.word}"`).join(' and ');
-async function handleRead(p,ref){
+/* one plain line for each thing the rules found */
+const q=w=>`“${esc(w)}”`;
+const FOUND={
+  skip:f=>`Skipped ${q(f.word)}`,
+  added:f=>`Added ${q(f.heard)}. It is not on the card`,
+  order:f=>`Said ${q(f.heard)} for ${q(f.expected)}. The order changed`,
+  'drop-ending':f=>`Said ${q(f.heard)} for ${q(f.word)}. The ending was dropped`,
+  'add-ending':f=>`Said ${q(f.heard)} for ${q(f.word)}. An ending was added`,
+  tense:f=>`Said ${q(f.heard)} for ${q(f.word)}. The tense changed`,
+  syllable:f=>`Said ${q(f.heard)} for ${q(f.word)}. Part of the word was dropped`,
+  'look-alike':f=>`Said ${q(f.heard)} for ${q(f.word)}. They look alike, so check each letter`,
+  'first-letter':f=>`Said ${q(f.heard)} for ${q(f.word)}. Read the whole word, not only its start`,
+  different:f=>`Said ${q(f.heard)} for ${q(f.word)}`,
+  number:f=>`Read ${q(f.word)} as ${q(f.heard)}`,
+  unclear:f=>`${q(f.word)} was hard to understand`,
+  small:f=>`Said ${q(f.heard)} for ${q(f.word)}`,
+  synonym:f=>`Said ${q(f.heard)} for ${q(f.word)}. Same meaning, but read the word on the card`,
+  punct:f=>`Said ${q(f.heard)} aloud. Pause there instead`,
+  filler:f=>`Said ${q(f.heard)}`,
+  repeat:f=>`Repeated ${q(f.heard)}`,
+  'lost-place':f=>`Lost your place and re-read ${q(f.heard)}`,
+  'sounding-out':f=>`Sounded out ${q(f.word)} letter by letter`,
+  hesitation:f=>`Long pause before ${q(f.word)}`,
+  'self-correct':f=>`You said ${q(f.heard)}, then fixed it to ${q(f.word)} yourself`
+};
+const PACE={slow:'A little slow',fast:'Too fast, so the words blur','word-by-word':'Word by word. Join the words into groups','too-little':'Too little was read to judge'};
+const PHRASE={'mid-pause':n=>`Paused in the middle of a phrase, after ${n.after.map(q).join(' and ')}`,'run-through':()=>'Ran through a full stop. Take a short breath there'};
+async function handleRead(p,ref,heard){
   if(busy)return;
-  if(!p){bubble.textContent='I heard you, but Azure sent no scores. Tap me and try again!';return}
+  if(!p){bubble.textContent="I couldn't match that to the sentence. Tap me and read it again!";return}
   busy=true;log.innerHTML='';
-  const by=e=>p.words.filter(w=>w.err===e),missed=by('Omission'),bad=by('Mispronunciation'),extra=by('Insertion');
-  const sc=p.score??0,good=!missed.length&&!bad.length&&sc>=80;
+  const r=ReadRules.score(ref,p.words,heard),m=r.marks,F=r.findings;
+  const of=(...o)=>F.filter(f=>o.includes(f.outcome));
+  const stopped=F.filter(f=>f.kind==='stopped'),counted=of('error','unclear').filter(f=>f.kind!=='stopped'),minor=of('minor'),notes=of('note'),fixed=of('good');
+  const practise=[...new Set(F.filter(f=>f.word&&['tip','unclear','error','minor'].includes(f.outcome)&&!['skip','stopped','order','number'].includes(f.kind)).map(f=>f.word))].slice(0,5);
+  const silent=F.filter(f=>f.kind==='silent').map(f=>`The ${q(f.letter)} in ${q(f.word)} is silent`);
+  const list=(title,items)=>items.length?`${title?`<h4>${title}</h4>`:''}<ul>${items.map(i=>`<li>${i}</li>`).join('')}</ul>`:'';
+  const say=f=>FOUND[f.kind]?FOUND[f.kind](f):esc(f.kind);
+  const pace=r.paceNote&&m.pace<3?[PACE[r.paceNote]]:[],phrase=r.phrasingNotes.map(n=>PHRASE[n.kind](n));
   const d=document.createElement('div');d.className='fix';
-  d.innerHTML=`<h3><span>Your reading</span><span class="score${sc>=80?'':sc>=50?' mid':' low'}">${sc}/100</span></h3>`+
-   `<p class="words">${readHTML(p,ref)}</p>`+
-   `<p style="margin:6px 0 0">${scoreLine([['Clear sounds',p.accuracy],['Smoothness',p.fluency],['Whole sentence',p.complete]])}</p>`+
-   (missed.length||bad.length||extra.length?'<ul>'+
-     (missed.length?`<li>You skipped: ${missed.map(w=>'<s>'+esc(w.word)+'</s>').join(', ')}</li>`:'')+
-     (bad.length?`<li>Say these more clearly: ${chips(bad)}</li>`:'')+
-     (extra.length?`<li>Extra words: ${extra.map(w=>esc(w.word)).join(', ')}</li>`:'')+'</ul>'
-    :`<p class="good" style="margin:6px 0 0">Every word, loud and clear!</p>`);
+  d.innerHTML=`<h3><span>Your reading</span><span class="score${m.total>=8?'':m.total>=5?' mid':' low'}">${m.total}/10</span></h3>`+
+   `<p class="marks">Accuracy <b>${m.accuracy}/4</b> · Pace <b>${m.pace}/3</b> · Phrasing <b>${m.phrasing}/3</b></p>`+
+   `<p class="words">${readHTML(r)}</p>`+
+   list('Mistakes',(stopped.length?[`Stopped before the end. ${stopped.length} words were not read`]:[]).concat(counted.map(say)))+
+   list('Small slips (count half)',minor.map(say))+
+   list('Pace and phrasing',pace.concat(phrase))+
+   (practise.length?`<h4>Practise these (tap to hear)</h4><p style="margin:4px 0 0">${chips(practise.map(w=>({word:w})))}</p>`:'')+list('',silent)+
+   list('BOO noticed (does not lower your score)',notes.map(say))+
+   list('Good habit',fixed.map(say))+
+   (!F.length&&m.total===10?`<p class="good" style="margin:6px 0 0">Every word right, at a good pace!</p>`:'');
   wireChips(d);log.append(d);
-  mood(good?'celebrate':missed.length?'sad':bad.length?'oops':'happy');addXP(good?10:5);busy=false;
-  await speak(missed.length?`You skipped ${sayList(missed)}. Read it once more!`
-    :bad.length?`Almost! Tap the word ${sayList(bad.slice(0,1))} to hear it, then try again.`
-    :good?'Woohoo! Perfect reading! Try the next sentence.'
-    :'Good! Now read it once more, a little more smoothly.');
+  const perfect=!r.points&&m.total>=9,first=counted[0];
+  mood(perfect?'celebrate':stopped.length||counted.some(f=>f.kind==='skip')?'sad':r.points?'oops':'happy');addXP(perfect?10:5);busy=false;
+  const sk=counted.filter(f=>f.kind==='skip');
+  await speak(stopped.length?'You stopped before the end. Read it again, right up to the last word!'
+    :sk.length?`You skipped ${sayList(sk)}. Read it once more!`
+    :first&&first.kind==='added'?`You added "${first.heard}". Read only the words on the card.`
+    :first&&first.kind==='unclear'?`I could not understand "${first.word}". Tap the word to hear it, then try again.`
+    :first&&first.kind==='order'?`You said "${first.heard}", but the card says "${first.expected}". Try again!`
+    :first?`You said "${first.heard}", but the word is "${first.word}". Try again!`
+    :minor.length&&minor[0].kind==='punct'?`Almost! Do not say "${minor[0].heard}" aloud. Just pause there.`
+    :minor.length?`Almost! You said "${minor[0].heard}", but the word is "${minor[0].word}".`
+    :m.pace<3?{slow:'All the words were right! Now read a little faster.',fast:'All the words were right! Now slow down a little.','word-by-word':'All the words were right! Now join the words together smoothly.'}[r.paceNote]||'Good! Read it once more.'
+    :m.phrasing<3?(r.phrasingNotes[0].kind==='run-through'?'All the words were right! Take a short pause at the full stop.':'All the words were right! Try not to pause in the middle.')
+    :practise.length?`Great reading! Now practise the word "${practise[0]}".`
+    :fixed.length?'Great reading! And you fixed your own mistake. Smart!'
+    :'Woohoo! Perfect reading! Try the next sentence.');
 }
 function paintSentence(){$('#sentence').textContent=SENTENCES[si]}
 $('#hear').onclick=()=>speak(SENTENCES[si],{keep:true});
@@ -368,7 +433,7 @@ function startScene(id){
   const s=SCENES.find(x=>x[0]===id);
   if(s[2]){history.push({r:'k',t:s[2]});speak(s[2])}
   else bubble.textContent=mode==='repeat'?"Tap me and say anything. I'll copy you — but better!"
-    :mode==='read'?'Tap me, then read the sentence aloud. I will catch skipped words and tricky sounds!'
+    :mode==='read'?'Tap me, then read the sentence aloud. I will check every word, your pace and your pauses!'
     :'Tap me and say hello, introduce yourself, or say goodbye. I will help!';
 }
 function setMode(m){mode=m;document.body.classList.toggle('coach',m==='coach');$('#readcard').hidden=m!=='read';document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mode===m))}
@@ -385,27 +450,68 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
   if(c.error){bubble.textContent=c.error;hint.textContent='';return}
   cfg=c;aiOn=c.ai;
   if(!window.SpeechSDK||!navigator.mediaDevices){bubble.textContent='I need a microphone to hear you. Open me on localhost or an https address.';hint.textContent='';return}
-  let rec=null,turn=0,handsFree=false;
-  function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}mood(null);setHint(false)}
+  let rec=null,turn=0,handsFree=false,tidy=null;
+  function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}if(tidy)tidy();mood(null);setHint(false)}
+  const PA=(text,miscue)=>new SpeechSDK.PronunciationAssessmentConfig(text,SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,SpeechSDK.PronunciationAssessmentGranularity.Word,miscue);
+  /* Read mode: two listeners share one microphone. "rec" knows the sentence; "other" does not,
+     so it reports what was really said. The scoring rules need both. */
+  async function listenRead(my){
+    const ref=SENTENCES[si],heard=[];let other=null,streams=[];
+    tidy=()=>{tidy=null;if(other){try{other.close()}catch(e){}other=null}streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));streams=[]};
+    try{
+      const {token,region}=await (await fetch('/api/token')).json();
+      if(my!==turn)return;
+      const mic=await navigator.mediaDevices.getUserMedia({audio:true});streams.push(mic);
+      if(my!==turn){if(tidy)tidy();return}
+      const make=(text,miscue)=>{
+        const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
+        const copy=mic.clone();streams.push(copy);
+        const r=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromStreamInput(copy));PA(text,miscue).applyTo(r);return r};
+      rec=make(ref,true);
+      try{other=make('',false);other.recognized=(_,e)=>{if(my===turn)heard.push(...wordsOf(e.result))};other.startContinuousRecognitionAsync(()=>{},e=>console.warn('Second listener off:',e))}
+      catch(e){console.warn('Second listener off:',e);other=null}
+      setHint(true);mood('listen');bubble.textContent="I'm listening…";
+      rec.recognizeOnceAsync(async r=>{
+        if(my!==turn)return;
+        const said=(r.text||'').trim(),pron=pronOf(r);
+        try{rec.close()}catch(e){}rec=null;setHint(false);mood('think');
+        // ask the second listener to stop; it hands over its last words as it does
+        await new Promise(done=>{
+          if(!other)return done();
+          const t=setTimeout(done,3000),end=()=>{clearTimeout(t);done()};
+          other.sessionStopped=end;other.canceled=end;
+          try{other.stopContinuousRecognitionAsync(end,end)}catch(e){end()}
+        });
+        if(my!==turn)return;
+        if(tidy)tidy();mood(null);handsFree=false;
+        const readAny=pron&&pron.words.some(w=>w.err!=='Omission'&&w.err!=='Insertion');
+        if(!readAny&&!heard.length){bubble.textContent="I didn't hear anything. Tap me when you want to read!";return}
+        await handleRead(pron,ref,heard.length?heard:null);
+      },err=>{
+        if(my!==turn)return;
+        try{rec.close()}catch(e){}rec=null;if(tidy)tidy();handsFree=false;mood(null);setHint(false);
+        bubble.textContent='Mic problem: '+err;
+      });
+    }catch(e){if(my!==turn)return;rec=null;if(tidy)tidy();handsFree=false;mood(null);setHint(false);bubble.textContent=e&&e.name==='NotAllowedError'?'Please allow the microphone, then tap me again.':'Could not reach Azure. Check the server.'}
+  }
   async function listen(){
     const my=++turn;
+    if(mode==='read')return listenRead(my);
     try{
       const {token,region}=await (await fetch('/api/token')).json();
       if(my!==turn)return;
       const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);
       sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
       rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromDefaultMicrophoneInput());
-      // Ask Azure to score pronunciation too. In Read mode it gets the sentence, so it can spot skipped and extra words.
-      const reading=mode==='read',ref=reading?SENTENCES[si]:'';
-      try{new SpeechSDK.PronunciationAssessmentConfig(ref,SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,SpeechSDK.PronunciationAssessmentGranularity.Word,reading).applyTo(rec)}catch(e){console.warn('Pronunciation assessment off:',e)}
+      // Ask Azure to score pronunciation too.
+      try{PA('',false).applyTo(rec)}catch(e){console.warn('Pronunciation assessment off:',e)}
       setHint(true);mood('listen');bubble.textContent="I'm listening…";
-      rec.recognizing=(_,e)=>{if(my===turn&&!reading&&e.result.text)bubble.textContent=e.result.text};
+      rec.recognizing=(_,e)=>{if(my===turn&&e.result.text)bubble.textContent=e.result.text};
       rec.recognizeOnceAsync(async r=>{
         if(my!==turn)return;
         const said=(r.text||'').trim(),pron=pronOf(r);
         try{rec.close()}catch(e){}rec=null;mood(null);setHint(false);
         if(!said){handsFree=false;bubble.textContent="I didn't hear anything. Tap me when you want to talk!";return}
-        if(reading){handsFree=false;await handleRead(pron,ref);return}
         await handle(said,pron);
         if(handsFree&&my===turn&&mode!=='read')listen();   // keep the chat going without another tap
       },err=>{
@@ -415,9 +521,9 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       });
     }catch(e){if(my!==turn)return;rec=null;handsFree=false;mood(null);setHint(false);bubble.textContent='Could not reach Azure. Check the server.'}
   }
-  stopListening=()=>{if(rec)stop()};
+  stopListening=()=>{if(rec||tidy)stop()};
   tapTalk=()=>{
-    if(rec||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
+    if(rec||tidy||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
     hush();handsFree=true;listen();
   };
 }).catch(()=>{bubble.textContent="I can't reach my server. If this is your computer, start it with npm start.";hint.textContent=''});
