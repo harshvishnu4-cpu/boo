@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BOO Talk Coach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#241a4d;--ink:#f3effc;--soft:#bdb3dd;--accent:#b7a2ff;--coral:#ff6b4a;--lime:#7be495;--bad:#ff8fb1;--card:#33276b;--line:#4d4089}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#241a4d radial-gradient(110% 60% at 50% 40%,#5a40ad,#241a4d 75%) fixed;color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1{font-family:Fredoka,Nunito,sans-serif;font-weight:600;margin:0}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:12px;border:0;font-weight:800;background:var(--card)}
+button:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main{max-width:560px;min-height:100svh;margin:0 auto;padding:12px 16px 16px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.top{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.top h1{font-size:22px}.top span{font-size:14px;color:var(--soft);font-weight:700}
+/* the stage: a speech bubble, BOO, and one line that says what tapping does */
+.stage{flex:1;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 0}
+.bubble{position:relative;z-index:1;background:#fff;color:#221a3a;border-radius:20px;padding:10px 18px;font-size:18px;font-weight:700;text-align:center;max-width:100%;min-height:48px}
+.bubble::after{content:"";position:absolute;left:50%;bottom:-8px;width:18px;height:18px;background:#fff;border-radius:3px;transform:translateX(-50%) rotate(45deg);z-index:-1}
+.bubble ins,.msg ins{text-decoration:none;background:#c3f7cf;color:#14532d;border-radius:6px;padding:0 4px;font-weight:800}
+/* BOO is one image of 12 animations x 6 frames; the script moves it to show one frame at a time */
+#boo{display:block;width:min(340px,86vw,46svh);aspect-ratio:1;min-height:0;margin:-8px 0 -6px;padding:0;border:0;border-radius:32px;background:url(/boo.webp) 0 0/600% 1200% no-repeat;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.hint{margin:0;min-height:21px;font-size:14px;font-weight:800;color:var(--soft)}
+body.listening .hint{color:#7fe3ee}
+/* Talk mode: pick a situation. Read mode: the sentence to read. */
+.bar{display:none;width:100%}body.coach .bar{display:flex}
+.bar select{flex:1;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card);min-height:44px}
+.readcard{width:100%;background:var(--card);border-radius:16px;padding:12px 16px}
+.readcard[hidden]{display:none}
+.readcard small{color:var(--soft);font-weight:800}
+#sentence{font:600 22px/1.35 Fredoka,Nunito,sans-serif;margin:2px 0 10px}
+.readcard div{display:flex;gap:8px;flex-wrap:wrap}
+.readcard button{background:none;border:1px solid var(--line);padding:0 14px}
+.readcard #next{background:#fff;color:#33276b;border:0}
+/* BOO's notes on the last thing you said */
+.log{width:100%;display:flex;flex-direction:column;gap:8px}
+.log:empty{display:none}
+.msg{align-self:center;max-width:100%;padding:8px 14px;border-radius:16px;background:var(--card);text-align:center}
+.msg small{color:var(--soft);font-weight:800;margin-inline-end:6px}
+.msg s{text-decoration:line-through 2px var(--coral)}
+.fix{border-left:4px solid var(--accent);background:var(--card);border-radius:10px;padding:10px 12px;font-size:15px}
+.fix h3{font-size:15px;margin:0;display:flex;justify-content:space-between}
+.score{color:var(--lime)}.score.mid{color:#f0b65a}.score.low{color:var(--bad)}
+.fix .good{color:var(--lime);font-weight:800;margin:0}.fix ul{margin:6px 0 0;padding-inline-start:18px}
+.fix s{color:var(--bad)}.fix ins{color:var(--lime);text-decoration:none;font-weight:800}
+.tag{font-weight:800;margin-inline-end:6px}
+.pron{align-self:center;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;font-size:13px;color:var(--soft)}
+.chip{min-height:32px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:none;font-size:13px}
+.words{font-size:17px;font-weight:600;line-height:1.9;margin:8px 0 0}
+.words .bad{text-decoration:underline wavy #f0b65a 2px;text-underline-offset:4px}
+.words .extra{color:var(--soft);font-style:italic}
+.modes{display:flex;gap:4px;background:rgba(0,0,0,.28);padding:4px;border-radius:14px}
+.modes button{background:none;padding:4px 20px;min-height:40px;border-radius:10px}
+.modes button[aria-pressed=true]{background:#fff;color:#33276b}
+</style>
+</head>
+<body>
+<main>
+<header class="top"><h1>BOO</h1><span>XP <b id="xp">0</b> · <b id="streak">0</b>-day streak</span></header>
+<div class="bar"><select id="scene" aria-label="Situation"></select></div>
+<section class="readcard" id="readcard" hidden>
+  <small>Read this aloud</small>
+  <p id="sentence"></p>
+  <div><button type="button" id="hear">Hear BOO say it</button><button type="button" id="next">Next sentence</button></div>
+</section>
+<section class="stage">
+  <div class="bubble" id="bubble" aria-live="polite">Tap me and say anything. I'll copy you — but better!</div>
+  <button type="button" id="boo" aria-label="BOO the ghost. Tap to talk."></button>
+  <p class="hint" id="hint">Tap BOO to talk</p>
+</section>
+<div class="log" id="log" aria-live="polite"></div>
+<div class="modes" role="group" aria-label="Mode">
+  <button data-mode="repeat" aria-pressed="true">Repeat</button>
+  <button data-mode="coach" aria-pressed="false">Talk</button>
+  <button data-mode="read" aria-pressed="false">Read</button>
+</div>
+</main>
+<script src="/sdk/speech.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SCENES=[
+ ["free","Free talk",""],
+ ["classmate","Meeting a new classmate","Hi! I'm Boo. I just joined this class. What's your name?"],
+ ["manager","Greeting your manager in the morning","Good morning. Did you finish the report?"],
+ ["party","Leaving a friend's party","Oh, you're getting your coat already?"],
+ ["phone","Ending a phone call with a customer","Okay, I think that answers all my questions."],
+ ["directions","Asking a stranger for directions","Yes? Can I help you with something?"],
+ ["interview","Starting a job interview","Please, have a seat. How are you today?"]
+];
+let mode='repeat',scene='free',history=[],aiOn=false,busy=false;
+const boo=$('#boo'),bubble=$('#bubble'),log=$('#log');
+
+/* ---------- XP & streak (this browser only) ---------- */
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
+let prog=store.get('kiki-prog',{xp:0,streak:0,last:''});
+function addXP(n){
+  const t=today();
+  if(prog.last!==t){const y=new Date();y.setDate(y.getDate()-1);const ys=y.getFullYear()+'-'+(y.getMonth()+1)+'-'+y.getDate();prog.streak=prog.last===ys?prog.streak+1:1;prog.last=t}
+  prog.xp+=n;store.set('kiki-prog',prog);paintProg();
+}
+function paintProg(){$('#xp').textContent=prog.xp;$('#streak').textContent=prog.streak}
+paintProg();
+
+/* ---------- BOO's animations ---------- */
+/* Each animation is one row of /boo.webp: [row, frames, frames per second, loops?, still frame for reduced motion] */
+const ANIM={idle:[0,6,6,1,0],float:[1,6,6,1,0],speak:[2,6,10,1,2],listen:[3,4,4,1,0],happy:[4,4,6,1,1],think:[5,4,3,1,2],
+  surprised:[6,3,6,0,0],oops:[7,4,5,0,3],explain:[8,4,4,1,3],celebrate:[9,5,7,1,3],sad:[10,3,2.5,0,1],sleep:[11,3,1.5,1,2]};
+const SHOT_MS={happy:1300,oops:1300,surprised:800,celebrate:2100,sad:1500};   // short reactions, then back to normal
+const STILL=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const anim={hold:null,shot:null,shotEnd:0,talk:null,name:'',since:0,awake:performance.now(),cell:''};
+function wake(){anim.awake=performance.now()}
+/* mood('listen') and mood('think') stay until mood(null); the reactions in SHOT_MS play once */
+function mood(m){wake();if(m&&SHOT_MS[m]){anim.shot=m;anim.shotEnd=performance.now()+SHOT_MS[m]}else anim.hold=m||null}
+function talking(on,how){wake();anim.talk=on?(how||'speak'):null}
+function drawBoo(now){
+  if(anim.shot&&now>anim.shotEnd)anim.shot=null;
+  const idleFor=now-anim.awake;
+  const name=anim.shot||anim.talk||anim.hold||(idleFor>45000?'sleep':idleFor%10000>7000?'idle':'float');
+  if(name!==anim.name){anim.name=name;anim.since=now}
+  const [row,n,fps,loop,still]=ANIM[name];
+  const i=Math.floor((now-anim.since)*fps/1000),f=STILL?still:loop?i%n:Math.min(i,n-1);
+  const cell=f*20+'% '+(row*100/11)+'%';
+  if(cell!==anim.cell){anim.cell=cell;boo.style.backgroundPosition=cell}
+  requestAnimationFrame(drawBoo);
+}
+requestAnimationFrame(drawBoo);
+addEventListener('pointerdown',wake);addEventListener('keydown',wake);
+function browserSay(text,{pitch=1.3,rate=1,how}={}){
+  return new Promise(res=>{
+    try{const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.pitch=pitch;u.rate=rate;u.onstart=()=>talking(true,how);u.onend=u.onerror=()=>{talking(false);res()};speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(()=>{talking(false);res()},Math.max(2500,text.length*90))}catch(e){talking(false);res()}
+  });
+}
+let audio=null,stopListening=null;
+function hush(){if(audio)audio.pause();try{speechSynthesis.cancel()}catch(e){}}
+async function speak(text,opts={}){
+  if(stopListening)stopListening();
+  if(!opts.keep)bubble.textContent=text;
+  try{
+    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,squeak:!!opts.squeak})});
+    if(!r.ok)throw new Error(r.status);
+    const url=URL.createObjectURL(await r.blob());
+    if(audio){audio.pause();talking(false)}
+    audio=new Audio(url);
+    await new Promise(res=>{audio.onplay=()=>talking(true,opts.explain&&'explain');audio.onended=audio.onerror=audio.onpause=()=>{talking(false);URL.revokeObjectURL(url);res()};audio.play().catch(()=>{talking(false);res()})});
+  }catch(e){
+    // Azure not reachable: fall back to the browser's own voice
+    return browserSay(text,{...(opts.squeak?{pitch:2,rate:1.15}:{}),how:opts.explain&&'explain'});
+  }
+}
+
+/* ---------- conversation log ---------- */
+function youSaid(html){const d=document.createElement('div');d.className='msg';d.innerHTML='<small>You said</small>'+html;log.append(d)}
+function addFix(r,orig){
+  const d=document.createElement('div');d.className='fix';
+  const sc=Math.max(0,Math.min(100,+r.score||0));
+  const cls=sc>=80?'':sc>=50?' mid':' low';
+  const ms=(r.mistakes||[]).slice(0,5);
+  d.innerHTML=`<h3><span>BOO's notes</span><span class="score${cls}">${sc}/100</span></h3>`+
+   (ms.length?`<ul>${ms.map(m=>`<li><s>${esc(m.wrong)}</s> → <ins>${esc(m.right)}</ins> — ${esc(m.why)}</li>`).join('')}</ul>`+
+     (r.corrected&&r.corrected.trim()!==orig.trim()?`<p style="margin:8px 0 0">Better: <ins>${esc(r.corrected)}</ins> <button class="hearFix" style="min-height:32px;padding:2px 10px;border-radius:10px;background:var(--bg);color:var(--ink);border:2px solid var(--line)">Hear</button></p>`:'')
+     :`<p class="good" style="margin:6px 0 0">No grammar mistakes. Nice!</p>`)+
+   (r.tone?`<p style="margin:8px 0 0"><span class="tag">${esc(r.tone)}</span>${esc(r.fit||'')}</p>`:'')+
+   (r.tip?`<p style="margin:6px 0 0"><b>Tip:</b> ${esc(r.tip)}</p>`:'');
+  const hb=d.querySelector('.hearFix');if(hb)hb.onclick=()=>speak(r.corrected);
+  log.append(d);
+}
+
+/* ---------- offline grammar checks (used when Claude isn't available) ---------- */
+const RULES=[
+ [/\bi\b/g,'I','"I" is always a capital letter.'],
+ [/\bhow you are\b/gi,'how are you','In questions the verb comes before the subject.'],
+ [/\bwhat your name\b/gi,'what is your name','Questions need the verb "is".'],
+ [/\bi am agree\b/gi,'I agree','"Agree" is already a verb — no "am".'],
+ [/\bhe go\b/gi,'he goes','With he/she/it add -s to the verb.'],
+ [/\bshe go\b/gi,'she goes','With he/she/it add -s to the verb.'],
+ [/\bmyself is\b/gi,'my name is','Say "my name is" or "I am", not "myself is".'],
+ [/\bdo the needful\b/gi,'please do what is needed','Sounds old-fashioned to most English speakers.'],
+ [/\bgood night\b(?=.*\b(hello|hi)\b)/gi,'good evening','"Good night" is for leaving, not greeting.'],
+ [/\bmore better\b/gi,'better','"Better" is already a comparison.'],
+ [/\bpassed out\b(?=.*(college|school))/gi,'graduated','"Passed out" means fainted in most countries.']
+];
+function offlineCheck(t){
+  let fixed=t,mistakes=[];
+  for(const [re,rep,why] of RULES){const m=fixed.match(re);if(m){mistakes.push({wrong:m[0],right:rep,why});fixed=fixed.replace(re,rep)}}
+  if(fixed)fixed=fixed[0].toUpperCase()+fixed.slice(1);   // you can't hear a capital letter, so it is never counted as a mistake
+  if(fixed&&!/[.!?]$/.test(fixed.trim())){fixed=fixed.trim()+(/^(how|what|where|who|why|can|could|would|do|are|is)\b/i.test(fixed)?'?':'.')}
+  const greet=/\b(hi|hello|hey|good (morning|afternoon|evening))\b/i.test(t),bye=/\b(bye|goodbye|see you|take care|good night)\b/i.test(t);
+  return{corrected:fixed,mistakes,score:Math.max(40,100-mistakes.length*15),tone:greet?'greeting':bye?'farewell':'',fit:greet?'Good start! Add a question like "How are you?" to keep talking.':bye?'Nice farewell. Add "It was nice talking to you" to sound warmer.':'',
+    reply:mistakes.length?"Good try! Look at my notes, then say it again.":(greet?"Hello to you too! How is your day going?":bye?"Bye-bye! Come back and practise soon!":"Woohoo! I understood you perfectly.")};
+}
+
+/* ---------- grammar check (server asks Claude if you added a key) ---------- */
+async function check(text){
+  if(aiOn){
+    try{
+      const sc=SCENES.find(s=>s[0]===scene);
+      const r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode,scene:sc[1],opener:sc[2],history})});
+      if(r.ok){const j=await r.json();if(j&&typeof j==='object')return j}
+    }catch(e){}
+  }
+  return offlineCheck(text);
+}
+
+/* word diff: what changed between what you said and BOO's fixed version */
+function wdiff(a,b){
+  const A=a.trim().split(/\s+/),B=b.trim().split(/\s+/),n=w=>w.toLowerCase().replace(/[^a-z0-9']/g,'');
+  const L=Array.from({length:A.length+1},()=>Array(B.length+1).fill(0));
+  for(let i=A.length-1;i>=0;i--)for(let j=B.length-1;j>=0;j--)L[i][j]=n(A[i])===n(B[j])?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
+  const said=[],fixed=[];let i=0,j=0;
+  while(i<A.length||j<B.length){
+    if(i<A.length&&j<B.length&&n(A[i])===n(B[j])){said.push(esc(A[i]));fixed.push(esc(B[j]));i++;j++}
+    else if(j<B.length&&(i>=A.length||L[i][j+1]>=L[i+1][j])){fixed.push('<ins>'+esc(B[j])+'</ins>');j++}
+    else{said.push('<s>'+esc(A[i])+'</s>');i++}
+  }
+  return{said:said.join(' '),fixed:fixed.join(' ')};
+}
+
+/* ---------- Azure pronunciation assessment ---------- */
+/* Azure scores how you sounded. In Read mode it also knows the sentence, so it can
+   tell which words you skipped (Omission) or added (Insertion). */
+const SENTENCES=[
+ "Good morning! How are you today?",
+ "My name is Riya and I study in class eight.",
+ "Could you please tell me the way to the station?",
+ "Thank you for your help. Have a nice day!",
+ "I am sorry, could you say that again slowly?",
+ "She goes to school by bus every day.",
+ "I would like to introduce my friend to you.",
+ "I finished the report and sent it this morning.",
+ "Can I ask you a question about the homework?",
+ "It was nice talking to you. See you tomorrow!"
+];
+let si=0;
+const num=v=>Number.isFinite(+v)&&v!==null&&v!==''?Math.round(+v):null;
+function pronOf(result){
+  try{
+    const j=JSON.parse(result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult));
+    const nb=j.NBest&&j.NBest[0],pa=nb&&nb.PronunciationAssessment;
+    if(!pa)return null;
+    return{score:num(pa.PronScore??pa.AccuracyScore),accuracy:num(pa.AccuracyScore),fluency:num(pa.FluencyScore),complete:num(pa.CompletenessScore),
+      words:(nb.Words||[]).map(w=>({word:w.Word,score:num(w.PronunciationAssessment&&w.PronunciationAssessment.AccuracyScore),err:(w.PronunciationAssessment&&w.PronunciationAssessment.ErrorType)||'None'}))};
+  }catch(e){return null}
+}
+const scoreLine=pairs=>pairs.filter(p=>p[1]!==null).map(p=>`${p[0]} <b>${p[1]}</b>`).join(' · ');
+const chips=ws=>ws.map(w=>`<button type="button" class="chip" data-w="${esc(w.word)}" aria-label="Hear ${esc(w.word)}">${esc(w.word)}</button>`).join(' ');
+function wireChips(d){d.querySelectorAll('.chip').forEach(b=>b.onclick=()=>speak(b.dataset.w,{keep:true}))}
+/* small line under what you said in Repeat and Talk modes */
+function addPron(p){
+  if(!p)return;
+  const weak=p.words.filter(w=>w.err==='Mispronunciation').slice(0,4);
+  const line=scoreLine([['Pronunciation',p.score],['Fluency',p.fluency]]);
+  if(!line&&!weak.length)return;
+  const d=document.createElement('div');d.className='pron';
+  d.innerHTML=`<span>${line}</span>`+(weak.length?`<span>Practise:</span> ${chips(weak)}`:'');
+  wireChips(d);log.append(d);
+}
+/* the sentence as you read it: missed words crossed out, unclear words underlined, extra words in brackets */
+function readHTML(p,ref){
+  const R=ref.trim().split(/\s+/),useRef=p.words.filter(w=>w.err!=='Insertion').length===R.length;let k=0;
+  return p.words.map(w=>{
+    if(w.err==='Insertion')return`<span class="extra">(${esc(w.word)})</span>`;
+    const t=esc(useRef?R[k]:w.word);k++;
+    return w.err==='Omission'?`<s>${t}</s>`:w.err==='Mispronunciation'?`<span class="bad">${t}</span>`:t;
+  }).join(' ');
+}
+const sayList=ws=>ws.slice(0,3).map(w=>`"${w.word}"`).join(' and ');
+async function handleRead(p,ref){
+  if(busy)return;
+  if(!p){bubble.textContent='I heard you, but Azure sent no scores. Tap me and try again!';return}
+  busy=true;log.innerHTML='';
+  const by=e=>p.words.filter(w=>w.err===e),missed=by('Omission'),bad=by('Mispronunciation'),extra=by('Insertion');
+  const sc=p.score??0,good=!missed.length&&!bad.length&&sc>=80;
+  const d=document.createElement('div');d.className='fix';
+  d.innerHTML=`<h3><span>Your reading</span><span class="score${sc>=80?'':sc>=50?' mid':' low'}">${sc}/100</span></h3>`+
+   `<p class="words">${readHTML(p,ref)}</p>`+
+   `<p style="margin:6px 0 0">${scoreLine([['Clear sounds',p.accuracy],['Smoothness',p.fluency],['Whole sentence',p.complete]])}</p>`+
+   (missed.length||bad.length||extra.length?'<ul>'+
+     (missed.length?`<li>You skipped: ${missed.map(w=>'<s>'+esc(w.word)+'</s>').join(', ')}</li>`:'')+
+     (bad.length?`<li>Say these more clearly: ${chips(bad)}</li>`:'')+
+     (extra.length?`<li>Extra words: ${extra.map(w=>esc(w.word)).join(', ')}</li>`:'')+'</ul>'
+    :`<p class="good" style="margin:6px 0 0">Every word, loud and clear!</p>`);
+  wireChips(d);log.append(d);
+  mood(good?'celebrate':missed.length?'sad':bad.length?'oops':'happy');addXP(good?10:5);busy=false;
+  await speak(missed.length?`You skipped ${sayList(missed)}. Read it once more!`
+    :bad.length?`Almost! Tap the word ${sayList(bad.slice(0,1))} to hear it, then try again.`
+    :good?'Woohoo! Perfect reading! Try the next sentence.'
+    :'Good! Now read it once more, a little more smoothly.');
+}
+function paintSentence(){$('#sentence').textContent=SENTENCES[si]}
+$('#hear').onclick=()=>speak(SENTENCES[si],{keep:true});
+$('#next').onclick=()=>{si=(si+1)%SENTENCES.length;paintSentence();bubble.textContent='Tap me, then read it aloud!'};
+paintSentence();
+
+async function handle(text,pron){
+  text=text.trim();if(!text||busy)return;
+  busy=true;log.innerHTML='';
+  if(mode==='repeat'){
+    mood('think');bubble.textContent='…';
+    const r=await check(text);
+    const fixed=(r.corrected||text).trim(),ms=(r.mistakes||[]).filter(m=>m&&m.wrong);
+    const d=wdiff(text,fixed);
+    youSaid(d.said);addPron(pron);
+    const f=document.createElement('div');f.className='fix';
+    if(!ms.length){
+      f.innerHTML='<p class="good">Perfect — no mistakes!</p>';log.append(f);
+      bubble.textContent=fixed;mood(null);mood('happy');addXP(10);busy=false;
+      await speak(fixed,{squeak:true,keep:true});
+      return;
+    }
+    f.innerHTML='<ul style="margin:0">'+ms.slice(0,4).map(m=>`<li><s>${esc(m.wrong)}</s> → <ins>${esc(m.right)}</ins> — ${esc(m.why||'')}</li>`).join('')+'</ul>';
+    log.append(f);
+    bubble.innerHTML=d.fixed;mood(null);mood('oops');addXP(5);busy=false;
+    await speak(fixed,{squeak:true,keep:true});
+    const m=ms[0];
+    await speak(`Oops! Say "${m.right}", not "${m.wrong}".`,{keep:true,explain:true});
+    return;
+  }
+  youSaid(esc(text));addPron(pron);history.push({r:'u',t:text});
+  mood('think');bubble.textContent='Hmm, let me think…';
+  const r=await check(text);
+  mood(null);if(r.score>=80)mood('happy');
+  history.push({r:'k',t:r.reply||''});
+  addFix(r,text);
+  addXP(r.score>=80?10:5);
+  busy=false;
+  await speak(r.reply||'Boo!');
+}
+
+/* ---------- modes ---------- */
+document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{
+  setMode(b.dataset.mode);startScene(mode==='coach'?scene:'free');
+});
+
+/* ---------- tap BOO ---------- */
+let tapTalk=null;
+boo.addEventListener('click',()=>{if(tapTalk)tapTalk();else{mood('surprised');bubble.textContent="I can't hear you yet. Check the server is running and allow the microphone."}});
+
+/* ---------- situations ---------- */
+$('#scene').innerHTML=SCENES.map(s=>`<option value="${s[0]}">${esc(s[1])}</option>`).join('');
+function startScene(id){
+  if(stopListening)stopListening();hush();
+  scene=id;$('#scene').value=id;history=[];log.innerHTML='';
+  const s=SCENES.find(x=>x[0]===id);
+  if(s[2]){history.push({r:'k',t:s[2]});speak(s[2])}
+  else bubble.textContent=mode==='repeat'?"Tap me and say anything. I'll copy you — but better!"
+    :mode==='read'?'Tap me, then read the sentence aloud. I will catch skipped words and tricky sounds!'
+    :'Tap me and say hello, introduce yourself, or say goodbye. I will help!';
+}
+function setMode(m){mode=m;document.body.classList.toggle('coach',m==='coach');$('#readcard').hidden=m!=='read';document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mode===m))}
+$('#scene').onchange=e=>startScene(e.target.value);
+setMode('repeat');startScene('free');
+
+/* ---------- Azure microphone: tap BOO once, then just talk ---------- */
+/* In Repeat and Talk modes BOO listens again by himself after he answers, like Talking Tom.
+   He stops when you go quiet or tap him. In Read mode you tap for each try. */
+let cfg=null;
+const hint=$('#hint');
+function setHint(on){document.body.classList.toggle('listening',on);hint.textContent=on?'Listening… tap BOO to stop':'Tap BOO to talk';boo.setAttribute('aria-label',on?'BOO is listening. Tap to stop.':'BOO the ghost. Tap to talk.')}
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  cfg=c;aiOn=c.ai;
+  if(!window.SpeechSDK||!navigator.mediaDevices){bubble.textContent='I need a microphone to hear you. Open me on localhost or an https address.';hint.textContent='';return}
+  let rec=null,turn=0,handsFree=false;
+  function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}mood(null);setHint(false)}
+  async function listen(){
+    const my=++turn;
+    try{
+      const {token,region}=await (await fetch('/api/token')).json();
+      if(my!==turn)return;
+      const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);
+      sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
+      rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromDefaultMicrophoneInput());
+      // Ask Azure to score pronunciation too. In Read mode it gets the sentence, so it can spot skipped and extra words.
+      const reading=mode==='read',ref=reading?SENTENCES[si]:'';
+      try{new SpeechSDK.PronunciationAssessmentConfig(ref,SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,SpeechSDK.PronunciationAssessmentGranularity.Word,reading).applyTo(rec)}catch(e){console.warn('Pronunciation assessment off:',e)}
+      setHint(true);mood('listen');bubble.textContent="I'm listening…";
+      rec.recognizing=(_,e)=>{if(my===turn&&!reading&&e.result.text)bubble.textContent=e.result.text};
+      rec.recognizeOnceAsync(async r=>{
+        if(my!==turn)return;
+        const said=(r.text||'').trim(),pron=pronOf(r);
+        try{rec.close()}catch(e){}rec=null;mood(null);setHint(false);
+        if(!said){handsFree=false;bubble.textContent="I didn't hear anything. Tap me when you want to talk!";return}
+        if(reading){handsFree=false;await handleRead(pron,ref);return}
+        await handle(said,pron);
+        if(handsFree&&my===turn&&mode!=='read')listen();   // keep the chat going without another tap
+      },err=>{
+        if(my!==turn)return;
+        try{rec.close()}catch(e){}rec=null;handsFree=false;mood(null);setHint(false);
+        bubble.textContent='Mic problem: '+err;
+      });
+    }catch(e){if(my!==turn)return;rec=null;handsFree=false;mood(null);setHint(false);bubble.textContent='Could not reach Azure. Check the server.'}
+  }
+  stopListening=()=>{if(rec)stop()};
+  tapTalk=()=>{
+    if(rec||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
+    hush();handsFree=true;listen();
+  };
+}).catch(()=>{bubble.textContent='Server not running — start it with npm start.';hint.textContent=''});
+}
+</script>
+</body>
+</html>
