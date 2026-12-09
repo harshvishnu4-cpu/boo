@@ -123,7 +123,7 @@ How a task runs:
 
 1. The learner picks a task and reads the situation.
 2. They tap BOO. BOO says the other person's line.
-3. BOO records the reply. The learner taps BOO to finish, or BOO stops after 5 quiet seconds.
+3. BOO records the reply. The learner taps BOO to finish, or BOO stops after 4 quiet seconds (after 2 he asks "Finished?").
 4. BOO shows the result: a score out of 10, the band (Secure 8–10, Developing 5–7, Beginning 0–4), what went well, the next step, and three tabs: the learner's words with marks, up to three points to work on, and tips. Voice points have a play button that plays the recording from that moment.
 
 The score has four parts:

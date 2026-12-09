@@ -516,8 +516,13 @@ document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{setMode(b.d
 $('#scene').onchange=e=>{task=allTasks().find(t=>t.id===e.target.value)||task;startMode()};
 
 /* ---------- tap BOO ---------- */
-let tapTalk=null;
-boo.addEventListener('click',()=>{if(tapTalk)tapTalk();else{mood('surprised');bubble.textContent="I can't hear you yet. Check the server is running and allow the microphone."}});
+/* The first visit can take a few seconds to wake the server. A tap in that time is remembered, and BOO starts listening as soon as he is ready. */
+let tapTalk=null,waking=true,early=false,offline='';
+boo.addEventListener('click',()=>{
+  if(tapTalk)tapTalk();
+  else if(waking){early=true;mood('think');bubble.textContent="One moment, I'm waking up…"}
+  else{mood('surprised');bubble.textContent=offline||"I can't hear you yet. Check the server is running and allow the microphone."}
+});
 setMode('repeat');startMode();
 
 /* ---------- Azure microphone: tap BOO once, then just talk ---------- */
@@ -526,10 +531,14 @@ setMode('repeat');startMode();
 let cfg=null;
 const hint=$('#hint');
 function setHint(on){document.body.classList.toggle('listening',on);hint.textContent=on?'Listening… tap BOO to stop':'Tap BOO to talk';boo.setAttribute('aria-label',on?'BOO is listening. Tap to stop.':'BOO the ghost. Tap to talk.')}
+const cannot=why=>{waking=false;offline=why;mood(null);bubble.textContent=why;hint.textContent=''};
 fetch('/api/config').then(r=>r.json()).then(c=>{
-  if(c.error){bubble.textContent=c.error;hint.textContent='';return}
+  if(c.error)return cannot(c.error);
   cfg=c;aiOn=c.ai;
-  if(!window.SpeechSDK||!navigator.mediaDevices){bubble.textContent='I need a microphone to hear you. Open me on localhost or an https address.';hint.textContent='';return}
+  if(!window.SpeechSDK||!navigator.mediaDevices)return cannot('I need a microphone to hear you. Open me on localhost or an https address.');
+  /* Left alone, Azure gives up if you take 5 seconds to start, and with pronunciation scoring on it waits about
+     4.5 quiet seconds before it answers. So: 10 seconds to start, and a much shorter wait after your last word. */
+  const patience=(sc,quietMs)=>{try{sc.setProperty(SpeechSDK.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs,'10000');sc.setProperty(SpeechSDK.PropertyId.Speech_SegmentationSilenceTimeoutMs,String(quietMs))}catch(e){console.warn('Listening times not set:',e)}};
   let rec=null,turn=0,handsFree=false,tidy=null,talkMic=null,finishTalk=null;
   const stopMic=()=>{if(talkMic){talkMic.getTracks().forEach(t=>t.stop());talkMic=null}};
   function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}if(tidy)tidy();stopMic();mood(null);setHint(false)}
@@ -544,11 +553,11 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       if(my!==turn)return;
       const mic=await navigator.mediaDevices.getUserMedia({audio:true});streams.push(mic);
       if(my!==turn){if(tidy)tidy();return}
-      const make=(text,miscue)=>{
-        const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
+      const make=(text,miscue,quietMs)=>{
+        const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';if(quietMs)patience(sc,quietMs);
         const copy=mic.clone();streams.push(copy);
         const r=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromStreamInput(copy));PA(text,miscue).applyTo(r);return r};
-      rec=make(ref,true);
+      rec=make(ref,true,3000);     // a reader who is stuck may pause for 2 seconds or more, and the rules measure that pause
       try{other=make('',false);other.recognized=(_,e)=>{if(my===turn)heard.push(...wordsOf(e.result))};other.startContinuousRecognitionAsync(()=>{},e=>console.warn('Second listener off:',e))}
       catch(e){console.warn('Second listener off:',e);other=null}
       setHint(true);mood('listen');bubble.textContent="I'm listening…";
@@ -582,7 +591,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
   const TAP="registerProcessor('tap',class extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}})";
   function record(my,setup){
     return new Promise(async finish=>{
-      const chunks=[],segs=[];let raw=[],rawN=0,ctx=null,node=null,push=null,over=false,timer=null,startAt=0,heardAt=0,heard=false,ready;
+      const chunks=[],segs=[];let raw=[],rawN=0,ctx=null,node=null,push=null,over=false,timer=null,startAt=0,heardAt=0,heard=false,asked=false,ready;
       const done=new Promise(x=>ready=x);
       const send=()=>{                       // hand on what the microphone has collected, as 16 kHz sound
         if(!rawN)return;
@@ -615,8 +624,8 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
         push=SpeechSDK.AudioInputStream.createPushStream(SpeechSDK.AudioStreamFormat.getWaveFormatPCM(16000,16,1));
         const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
         rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromStreamInput(push));PA('',false).applyTo(rec);
-        rec.recognizing=(_,e)=>{if(my!==turn||over)return;heard=true;heardAt=Date.now();if(e.result.text)bubble.textContent=e.result.text};
-        rec.recognized=(_,e)=>{try{if(e.result.text){heard=true;heardAt=Date.now();segs.push(JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult)))}}catch(x){}};
+        rec.recognizing=(_,e)=>{if(my!==turn||over)return;heard=true;asked=false;heardAt=Date.now();if(e.result.text)bubble.textContent=e.result.text};
+        rec.recognized=(_,e)=>{try{if(e.result.text){if(!heard){heard=true;heardAt=Date.now()}segs.push(JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult)))}}catch(x){}};
         rec.sessionStopped=rec.canceled=()=>ready();
         await new Promise((ok,bad)=>rec.startContinuousRecognitionAsync(ok,bad));
         if(my!==turn)return end(false);
@@ -631,8 +640,13 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
         startAt=heardAt=Date.now();finishTalk=()=>end(true);
         setHint(true);hint.textContent='Recording… tap BOO when you finish';mood('listen');bubble.textContent="I'm listening…";
         const longest=Math.max(60,((setup.length||{}).max||60)*1.5)*1000;
-        // stop by itself after 5 quiet seconds, if nothing is said for 20 seconds, or at the longest allowed time
-        timer=setInterval(()=>{const now=Date.now();if(now-startAt>longest||(heard&&now-heardAt>5000)||(!heard&&now-startAt>20000))end(true)},250);
+        // Stop by itself after 4 quiet seconds, if nothing is said for 20 seconds, or at the longest allowed time.
+        // (The rules measure hesitations of 3 seconds, so the wait cannot be shorter.) After 2 quiet seconds BOO asks if you have finished.
+        timer=setInterval(()=>{
+          const now=Date.now(),quiet=now-heardAt;
+          if(now-startAt>longest||(heard&&quiet>4000)||(!heard&&now-startAt>20000))return end(true);
+          if(heard&&quiet>2000&&!asked){asked=true;bubble.textContent='Finished? Tap me, or just wait a moment.'}
+        },250);
       }catch(e){console.warn(e);const mine=my===turn;await end(false);if(mine){stop();bubble.textContent='Could not reach Azure. Check the server.'}}
     });
   }
@@ -673,7 +687,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       const {token,region}=await (await fetch('/api/token')).json();
       if(my!==turn)return;
       const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);
-      sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
+      sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';patience(sc,1500);
       rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromDefaultMicrophoneInput());
       // Ask Azure to score pronunciation too.
       try{PA('',false).applyTo(rec)}catch(e){console.warn('Pronunciation assessment off:',e)}
@@ -699,7 +713,8 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
     if(rec||tidy||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
     hush();handsFree=true;listen();
   };
-}).catch(()=>{bubble.textContent="I can't reach my server. If this is your computer, start it with npm start.";hint.textContent=''});
+  waking=false;if(early){early=false;mood(null);tapTalk()}
+}).catch(()=>cannot("I can't reach my server. If this is your computer, start it with npm start."));
 }
 </script>
 </body>
