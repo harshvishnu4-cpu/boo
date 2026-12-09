@@ -70,9 +70,9 @@ async function speechToken() {
   return cached.token;
 }
 
-// ---------- Azure: text to speech (normal voice, squeaky voice, or a fast speaker for speaking-task prompts) ----------
-async function tts(text, squeak, fast) {
-  const prosody = squeak ? `<prosody pitch="+45%" rate="+12%">${xml(text)}</prosody>` : `<prosody pitch="+10%"${fast ? ' rate="+25%"' : ''}>${xml(text)}</prosody>`;
+// ---------- Azure: text to speech (normal voice, squeaky voice, or a fast or slow speaker for speaking-task prompts) ----------
+async function tts(text, squeak, fast, slow) {
+  const prosody = squeak ? `<prosody pitch="+45%" rate="+12%">${xml(text)}</prosody>` : `<prosody pitch="+10%"${slow ? ' rate="-25%"' : fast ? ' rate="+25%"' : ''}>${xml(text)}</prosody>`;
   const ssml = `<speak version="1.0" xml:lang="en-US"><voice name="${BOO_VOICE}">${prosody}</voice></speak>`;
   const r = await fetch(`https://${SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`, {
     method: 'POST',
@@ -142,9 +142,9 @@ const ROUTES = {
   async tts(req, res) {
     if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
     if (limited(req)) return send(res, 429, { error: 'slow down' });
-    const { text, squeak, fast } = await readBody(req);
+    const { text, squeak, fast, slow } = await readBody(req);
     if (!text || String(text).length > 600) return send(res, 400, { error: 'text required (max 600 chars)' });
-    send(res, 200, await tts(text, !!squeak, !!fast), 'audio/mpeg');
+    send(res, 200, await tts(text, !!squeak, !!fast, !!slow), 'audio/mpeg');
   },
   async check(req, res) {
     if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });

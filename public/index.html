@@ -120,7 +120,8 @@ body.listening .hint{color:#7fe3ee}
   <p id="situation"></p>
   <small id="listener"></small>
   <ol class="dialogue" id="dialogue" aria-label="The dialogue" aria-live="polite"></ol>
-  <div><button type="button" id="again">Hear their line</button><a href="/setup.html" id="setuplink" hidden>Set up tasks</a></div>
+  <small id="asktip">Didn’t catch it? Tell BOO “say it again” or “repeat slowly”.</small>
+  <div style="margin-top:8px"><button type="button" id="again">Hear their line</button><a href="/setup.html" id="setuplink" hidden>Set up tasks</a></div>
 </section>
 <section class="readcard" id="readcard" hidden>
   <small>Read this aloud</small>
@@ -206,7 +207,7 @@ async function speak(text,opts={}){
   if(player)player.pause();
   if(!opts.keep)bubble.textContent=text;
   try{
-    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,squeak:!!opts.squeak,fast:!!opts.fast})});
+    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,squeak:!!opts.squeak,fast:!!opts.fast,slow:!!opts.slow})});
     if(!r.ok)throw new Error(r.status);
     const url=URL.createObjectURL(await r.blob());
     if(audio){audio.pause();talking(false)}
@@ -476,16 +477,34 @@ function paintTask(){
   const ts=allTasks();task=ts.find(t=>t.id===task.id)||ts[0];
   $('#scene').innerHTML=ts.map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('');$('#scene').value=task.id;
   $('#situation').textContent=task.scenario||'';$('#listener').textContent=task.listener?'You are talking to: '+task.listener:'';
-  $('#again').hidden=!promptsOf(task).length;$('#setuplink').hidden=!TEACHER;
+  $('#again').hidden=$('#asktip').hidden=!promptsOf(task).length;$('#setuplink').hidden=!TEACHER;
   startDialogue();
 }
 /* The dialogue on the task card: what the other person says (BOO speaks it), then your reply as BOO heard it. */
 let talk=[];                                            // {me:true for your lines, text, wait:true while it is only a hint}
 const speaker=()=>String(task.listener||'').split(/[;,(]/)[0].trim()||'They';
-function paintDialogue(){$('#dialogue').innerHTML=talk.map(l=>`<li class="${l.me?'you':'them'}${l.wait?' wait':''}"><small>${esc(l.me?'You':speaker())}</small><span>${esc(l.text)}</span></li>`).join('')}
+function paintDialogue(){$('#dialogue').innerHTML=talk.map(l=>`<li class="${l.me?'you':'them'}${l.wait?' wait':''}"><small>${esc(l.me?'You':speaker())}${l.note?' · '+esc(l.note):''}</small><span>${esc(l.text)}</span></li>`).join('')}
 function myLine(text,wait){const l=talk[talk.length-1];if(l&&l.me){l.text=text;l.wait=!!wait;paintDialogue()}}
 function startDialogue(){const p=promptsOf(task)[0];talk=(p?[{text:p.line}]:[]).concat({me:true,wait:true,text:'Tap BOO, then say your reply.'});paintDialogue()}
 $('#again').onclick=()=>{if(stopListening)stopListening();const p=promptsOf(task)[0];if(p)speak(p.line,{fast:!!p.fast})};
+/* Did the learner ask BOO to say the line again, instead of replying? "Say it again", "repeat slowly", "I didn't understand",
+   "I have a problem with this line". Only when the WHOLE reply is such a request: "Could you repeat the part about the
+   deadline?" names a part, so it is a real reply and is scored. Returns null, or {slow:true|false}. */
+const ASK_IT='(?: it| that| this| the line| this line| that line| the sentence| this sentence| the question)?',ASK_AGAIN='(?: again| once more| one more time| once again)?',ASK_SLOW='(?: more)?(?: slowly| slower| slow)?';
+const ASKS=[
+  `(?:(?:can|could|will|would) you |you )?(?:say|repeat|tell me|speak|read|play)${ASK_IT}${ASK_AGAIN}${ASK_SLOW}${ASK_AGAIN}`,
+  'again|once more|one more time|once again|come again|pardon|what|what did you say|what was that',
+  '(?:more )?(?:slowly|slower|slow)(?: again)?|(?:(?:you are|you were|you spoke|you speak|that was|it was|this is|it is) )?too fast',
+  `i (?:did not|could not|can not|cannot|do not) (?:understand|hear|catch|get|follow)(?: you| anything| what you said|${ASK_IT.slice(3,-2)})?`,
+  'i have (?:a |an |some )?(?:issue|issues|problem|problems|doubt|doubts|trouble|difficulty) (?:in|with|on|about|understanding) (?:this|that|the)(?: line| sentence| part| one)?',
+  `i (?:want|need|would like) (?:to hear|you to say|you to repeat)${ASK_IT}${ASK_AGAIN}${ASK_SLOW}`
+].map(x=>new RegExp('^(?:'+x+')$'));
+function repeatRequest(text){
+  const parts=String(text||'').toLowerCase().replace(/[’]/g,"'").replace(/\bcan't\b/g,'can not').replace(/n't\b/g,' not').replace(/\bi'm\b/g,'i am').split(/[.?!]+/)
+    .map(x=>x.replace(/[^a-z' ]/g,' ').replace(/\b(boo|please|sorry|hey|hello|hi|ok|okay|um|uh|sir|madam|kindly|excuse me|for me|to me|i said)\b/g,' ').replace(/\s+/g,' ').trim()).filter(Boolean);
+  if(!parts.length||parts.join(' ').split(' ').length>16||!parts.every(x=>ASKS.some(re=>re.test(x))))return null;
+  return{slow:/\b(slow|slowly|slower|too fast|understand|catch|follow|issue|issues|problem|problems|doubt|doubts|trouble|difficulty)\b/.test(parts.join(' '))};
+}
 const fmt=v=>String(+(+v).toFixed(2));
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 /* the recording as a sound file, so every piece of feedback can play its own moment */
@@ -714,10 +733,20 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       const p=prompts[pi],setup=Tasks.forPrompt(task,pi);
       // the dialogue: their line appears as BOO says it, then your reply fills in as you speak
       if(p)talk.push({text:p.line});talk.push({me:true,wait:true,text:p?'Listen first…':'Get ready…'});paintDialogue();
-      if(p){bubble.textContent=p.line;await speak(p.line,{fast:!!p.fast,keep:true,inTask:true});if(my!==turn)return}
-      const got=await record(my,setup,t=>myLine(t||'Your turn. Speak now.',!t));
-      if(my!==turn||!got)return;
-      const r=DeliveryRules.score(setup,DeliveryRules.fromAzure(got.segs),Voice.analyse(got.pcm,16000));
+      // If you ask BOO to say it again ("say it again", "repeat slowly", "I didn't understand"), he repeats only this line
+      // and listens again. That is not a reply, so it is not scored and does not use up a try.
+      let got=null,spoken=null,slow=false;
+      for(let asked=0;;asked++){
+        if(p){bubble.textContent=p.line;await speak(p.line,{fast:!!p.fast&&!slow,slow,keep:true,inTask:true});if(my!==turn)return}
+        got=await record(my,setup,t=>myLine(t||'Your turn. Speak now.',!t));
+        if(my!==turn||!got)return;
+        spoken=DeliveryRules.fromAzure(got.segs);
+        const ask=p&&asked<8?repeatRequest(spoken.display||spoken.words.map(w=>w.w).join(' ')):null;
+        if(!ask)break;
+        slow=ask.slow;mood(null);
+        myLine(spoken.display);talk.push({text:p.line,note:slow?'again, slowly':'again'},{me:true,wait:true,text:'Listen first…'});paintDialogue();
+      }
+      const r=DeliveryRules.score(setup,spoken,Voice.analyse(got.pcm,16000));
       myLine(r.transcript||'(BOO heard nothing)',!r.transcript);
       mood(null);last=r;
       if(r.score!==null){tries[task.id]=(tries[task.id]||0)+1;store.set('boo-tries',tries)}     // a poor recording does not use up a try
