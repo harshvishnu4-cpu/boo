@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node --env-file=.env server.js",
+    "test": "node test/delivery.test.js",
     "update-sdk": "cp node_modules/microsoft-cognitiveservices-speech-sdk/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js public/sdk/speech.js"
   },
   "engines": { "node": ">=20.6" },

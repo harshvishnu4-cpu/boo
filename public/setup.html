@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BOO · Set up speaking tasks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#241a4d;--ink:#f3effc;--soft:#bdb3dd;--accent:#b7a2ff;--coral:#ff6b4a;--lime:#7be495;--card:#33276b;--line:#4d4089}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#241a4d;color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px 16px 48px;display:flex;flex-direction:column;gap:14px}
+h1,h2{font-family:Fredoka,Nunito,sans-serif;font-weight:600;margin:0}
+h1{font-size:24px}h2{font-size:18px}
+a{color:var(--accent);font-weight:800}
+p{margin:0}.soft{color:var(--soft);font-size:14px}
+section{background:var(--card);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+label{display:flex;flex-direction:column;gap:4px;font-weight:800;font-size:14px}
+label small{font-weight:600;color:var(--soft)}
+label.tick{flex-direction:row;align-items:center;gap:8px;min-height:36px}
+input,select,textarea,button{font:inherit;color:inherit}
+input[type=text],input[type=number],select,textarea{width:100%;background:#241a4d;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px;font-weight:600}
+textarea{min-height:76px;resize:vertical}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+button{cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);background:none;font-weight:800;padding:0 14px}
+button.main{background:#fff;color:#33276b;border:0}
+button.small{min-height:36px;font-size:14px}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1 1 150px}.row>.fit{flex:0 0 auto}
+.move{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.move h3{margin:0;font-size:15px;display:flex;justify-content:space-between;align-items:center}
+.ticks{display:flex;flex-wrap:wrap;gap:4px 16px}
+.saved{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}.saved b{flex:1 1 200px}
+.check{border-left:4px solid var(--accent);padding:8px 12px;background:#241a4d;border-radius:10px;font-size:15px}
+.check ul{margin:4px 0 0;padding-inline-start:18px}.ok{color:var(--lime);font-weight:800}.no{color:#ffb4a3;font-weight:800}
+code{background:#241a4d;border-radius:6px;padding:1px 6px;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<header class="row"><h1>Set up speaking tasks</h1><a class="fit" href="/?view=teacher">Back to BOO</a></header>
+<p class="soft">Fill this in for a speaking task before learners see it. BOO scores only what is set here. Tasks are saved in this browser; use Download to move them to another device.</p>
+
+<section>
+  <h2>1. Start from an LO</h2>
+  <div class="row"><label>Learning objective<select id="lo"></select></label><button type="button" class="fit" id="load">Load its checklist</button></div>
+  <p class="soft" id="lonote"></p>
+</section>
+
+<section id="form"></section>
+
+<section>
+  <h2>4. Check and save</h2>
+  <p class="soft">Type the model answer above, then check it. Every move should be met with no fit failures. This checks the words only, not the voice.</p>
+  <div class="row"><button type="button" id="check">Check the model answer</button><button type="button" class="main" id="save">Save task</button></div>
+  <div id="result"></div>
+</section>
+
+<section>
+  <h2>Saved tasks</h2>
+  <div id="saved"></div>
+  <div class="row"><button type="button" class="small" id="export">Download all tasks</button><label class="fit" style="flex-direction:row;align-items:center">Add tasks from a file <input type="file" id="import" accept="application/json,.json"></label></div>
+</section>
+</main>
+<script src="/delivery-rules.js"></script>
+<script src="/tasks.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){localStorage.setItem(k,JSON.stringify(v))}};
+const list=s=>String(s||'').split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
+const TONES=[['','Not checked'],['rise','Rise or fall-rise'],['fall','Fall'],['either','Rise or fall']];
+let t=null;                                   // the task being edited
+
+/* an LO checklist -> a task the form can edit */
+function fromTemplate(x){
+  const n=typeof x.prompts==='number'?x.prompts:1;
+  return Object.assign(JSON.parse(JSON.stringify(x)),{id:x.lo+'-'+String(Date.now()).slice(-5),version:1,title:x.title,scenario:'',listener:'',
+    prompts:Array.from({length:n},()=>({line:''})),model:''});
+}
+const opt=(pairs,v)=>pairs.map(p=>`<option value="${p[0]}"${p[0]===(v||'')?' selected':''}>${p[1]}</option>`).join('');
+function draw(){
+  const m=t.moves||[],tone=id=>((t.contours||[]).find(c=>c.moves[0]===id)||{}).expect||'';
+  $('#form').innerHTML=`
+  <h2>2. The task</h2>
+  <div class="row"><label>Title<input type="text" id="title" value="${esc(t.title)}"></label><label class="fit" style="flex:0 1 240px">Task ID<input type="text" id="id" value="${esc(t.id)}"></label></div>
+  <label>Scenario <small>What the learner reads first</small><textarea id="scenario">${esc(t.scenario)}</textarea></label>
+  <label>The other person's lines <small>One line for each prompt. BOO says them. With 2 or 3 lines, each is answered in turn and the task score is the average.</small><textarea id="prompts">${esc((t.prompts||[]).map(p=>p.line).join('\n'))}</textarea></label>
+  <label class="tick"><input type="checkbox" id="fast"${(t.prompts||[]).some(p=>p.fast)?' checked':''}>Say the lines fast</label>
+  <label>Listener profile <small>Who the learner is speaking to</small><input type="text" id="listener" value="${esc(t.listener)}"></label>
+  <div class="row">
+    <label>Directness target<select id="directness">${opt([['direct','Direct'],['neutral','Neutral'],['indirect','Indirect']],t.directness)}</select></label>
+    <label>Firmness target<select id="firmness">${opt([['none','Not checked'],['firm','Firm']],t.firmness==='firm'?'firm':'none')}</select></label>
+    <label>Shortest reply (seconds)<input type="number" id="min" min="1" value="${esc((t.length||{}).min)}"></label>
+    <label>Longest reply (seconds)<input type="number" id="max" min="1" value="${esc((t.length||{}).max)}"></label>
+  </div>
+  <h2>3. What the reply must do</h2>
+  <p class="soft">2 to 4 moves. For each one, list 2 or 3 accepted phrases, separated by commas. Use <code>(could|would) you</code> for either word, <code>*</code> for a few words in between, <code>#</code> for a number, and <code>^</code> at the start for "only at the start of a sentence".</p>
+  ${m.map((x,i)=>`<div class="move" data-i="${i}">
+    <h3><span>Move ${i+1} (${esc(x.id)})</span>${m.length>2?`<button type="button" class="small del">Remove</button>`:''}</h3>
+    <div class="row"><label>What the learner must do<input type="text" class="name" value="${esc(x.name)}"></label><label class="fit" style="flex:0 0 90px">Marks<input type="number" class="marks" min="0.5" step="0.5" value="${esc(x.marks||1)}"></label></div>
+    <label>Accepted phrases<textarea class="accept">${esc((x.accept||[]).join(', '))}</textarea></label>
+    <label>Phrases that only half do it <small>Optional. These count as Partly met.</small><input type="text" class="partly" value="${esc((x.partly||[]).join(', '))}"></label>
+    <div class="row"><label>Praise when it is done <small>Starts with "You…"</small><input type="text" class="did" value="${esc(x.did)}" placeholder="gave an exact price"></label>
+      <label>Tone at the end of this sentence<select class="tone">${opt(TONES,tone(x.id))}</select></label></div>
+    <div class="ticks">
+      ${m.filter(o=>o!==x).map(o=>`<label class="tick"><input type="checkbox" class="before" value="${esc(o.id)}"${(x.before||[]).includes(o.id)?' checked':''}>Must come before ${esc(o.id)}</label>`).join('')}
+      <label class="tick"><input type="checkbox" class="firm"${x.firm?' checked':''}>Key statement (firmness)</label>
+      <label class="tick"><input type="checkbox" class="recited"${x.recited?' checked':''}>Must not sound recited</label>
+      ${x.skip?`<label class="tick"><input type="checkbox" class="skip" checked>Needs a second use of these phrases</label>`:''}
+    </div></div>`).join('')}
+  ${m.length<4?`<button type="button" class="small" id="add" style="align-self:flex-start">Add a move</button>`:''}
+  <label>Key words to stress <small>Separated by commas. Leave empty if none.</small><input type="text" id="keys" value="${esc((t.keyWords||[]).filter(k=>!(k&&k.stress===false)).map(k=>Array.isArray(k)?k[0]:k).join(', '))}"></label>
+  <label>Not-allowed language <small>One on each line. Add the reason after a bar: <code>just do it | it sounds like an order</code></small><textarea id="banned">${esc((t.notAllowed||[]).filter(n=>!n.where&&!n.after).map(n=>typeof n==='string'?n:n.phrase+' | '+n.why).join('\n'))}</textarea></label>
+  <div class="row">
+    <label>Slowest pace (words a minute)<input type="number" id="pmin" value="${esc((t.pace||{}).min||110)}"></label>
+    <label>Fastest pace (words a minute)<input type="number" id="pmax" value="${esc((t.pace||{}).max||170)}"></label>
+    <label>Smallest pitch range (semitones)<input type="number" id="range" step="0.5" value="${esc(t.minPitchRange||3)}"></label>
+  </div>
+  <div class="ticks">
+    <label class="tick"><input type="checkbox" id="formal"${t.register==='formal'?' checked':''}>Formal register</label>
+    <label class="tick"><input type="checkbox" id="heat"${t.heat?' checked':''}>Rising-heat check</label>
+    <label class="tick"><input type="checkbox" id="leading"${t.leading?' checked':''}>Leading questions not allowed</label>
+  </div>
+  <label>Model answer <small>Never shown or played to learners</small><textarea id="model">${esc(t.model)}</textarea></label>`;
+  $('#form').querySelectorAll('.del').forEach(b=>b.onclick=()=>{read();t.moves.splice(+b.closest('.move').dataset.i,1);renumber();draw()});
+  const add=$('#add');if(add)add.onclick=()=>{read();t.moves.push({id:'M'+(t.moves.length+1),name:'',did:'',marks:1,accept:[]});draw()};
+}
+/* after a move is removed, M1, M2… stay in order and everything that points at a move follows */
+function renumber(){
+  const map={};t.moves.forEach((m,i)=>{map[m.id]='M'+(i+1)});
+  t.moves.forEach(m=>{m.id=map[m.id];m.before=(m.before||[]).map(b=>map[b]).filter(Boolean)});
+  t.contours=(t.contours||[]).map(c=>Object.assign(c,{moves:c.moves.map(b=>map[b]).filter(Boolean)})).filter(c=>c.moves.length);
+  t.notAllowed=(t.notAllowed||[]).filter(n=>!n.after||map[n.after]).map(n=>n.after?Object.assign(n,{after:map[n.after]}):n);
+  if(t.praisePause)t.praisePause.before=map[t.praisePause.before];
+}
+/* the form -> the task */
+function read(){
+  const v=id=>$('#'+id).value.trim(),num=id=>+$('#'+id).value||0,on=id=>$('#'+id).checked;
+  const old=t.contours||[],kept=t.keyWords||[],placed=(t.notAllowed||[]).filter(n=>n.where||n.after);
+  t.title=v('title');t.id=v('id').replace(/[^A-Za-z0-9_-]/g,'-')||t.id;t.scenario=v('scenario');t.listener=v('listener');
+  t.prompts=v('prompts').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,3).map((line,i)=>Object.assign({},(t.prompts||[])[i],{line,fast:on('fast')||undefined}));
+  t.directness=v('directness');t.firmness=v('firmness');t.length={min:num('min'),max:num('max')};
+  t.contours=[];
+  document.querySelectorAll('.move').forEach(el=>{
+    const m=t.moves[+el.dataset.i],q=c=>el.querySelector('.'+c);
+    m.name=q('name').value.trim();m.marks=+q('marks').value||1;m.accept=list(q('accept').value);m.did=q('did').value.trim()||undefined;
+    const partly=list(q('partly').value);if(partly.length)m.partly=partly;else delete m.partly;
+    const before=[...el.querySelectorAll('.before:checked')].map(b=>b.value);if(before.length)m.before=before;else delete m.before;
+    q('firm').checked?m.firm=true:delete m.firm;q('recited').checked?m.recited=true:delete m.recited;
+    if(q('skip')&&!q('skip').checked)delete m.skip;
+    const tone=q('tone').value,was=old.find(c=>c.moves[0]===m.id);
+    if(tone)t.contours.push(Object.assign({moves:[m.id],name:'your key sentence'},was,{expect:tone}));
+  });
+  t.keyWords=list(v('keys')).map(k=>kept.find(o=>Array.isArray(o)&&o[0]===k)||k).concat(kept.filter(k=>k&&k.stress===false));
+  t.notAllowed=v('banned').split('\n').map(x=>x.trim()).filter(Boolean).map(x=>{const [phrase,why]=x.split('|').map(y=>y.trim());return{phrase,why:why||'it does not fit this task'}}).concat(placed);
+  t.pace={min:num('pmin')||110,max:num('pmax')||170};t.minPitchRange=num('range')||3;
+  on('formal')?t.register='formal':delete t.register;t.heat=on('heat')||undefined;t.leading=on('leading')||undefined;
+  t.model=v('model');
+  return t;
+}
+
+/* the model answer, as if it had been spoken at a normal pace (words only; there is no voice to measure) */
+function asSpoken(text){
+  let at=0;const words=[];
+  text.split(/\s+/).filter(Boolean).forEach(tok=>{
+    const w=tok.toLowerCase().replace(/[‘’]/g,"'").replace(/-/g,' ').replace(/[^a-z0-9' ]/g,'').trim(),punct=(tok.match(/[.,?!]$/)||[''])[0];
+    w.split(' ').filter(Boolean).forEach((p,i,all)=>{words.push({w:p,start:at,end:at+0.38,conf:100,punct:i===all.length-1?punct:'',cap:/^[A-Z]/.test(tok)&&words.length>0});at+=0.43});
+    if(punct)at+=punct===','?0.15:0.35;
+  });
+  return{words,display:text};
+}
+function check(){
+  read();
+  const problems=[];
+  if(!t.scenario)problems.push('Add the scenario.');
+  if(t.moves.length<2)problems.push('Add at least 2 moves.');
+  t.moves.forEach(m=>{if(!m.name)problems.push(m.id+' needs a name.');if(!m.accept.length)problems.push(m.id+' needs accepted phrases.')});
+  if(!(t.length.min>0&&t.length.max>t.length.min))problems.push('Set the shortest and longest reply.');
+  if(!t.model)problems.push('Add the model answer.');
+  let html=problems.length?`<p class="no">Still to do</p><ul>${problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:'';
+  if(t.model&&t.moves.every(m=>m.accept.length)){
+    const n=Math.max(1,t.prompts.length);
+    for(let i=0;i<(n>1&&t.prompts.some(p=>p.setup)?n:1);i++){
+      const r=DeliveryRules.score(Tasks.forPrompt(t,i),asSpoken(t.model));
+      if(!r.gate.passed){html+=`<p class="no">The model answer was not scored: ${esc(r.feedback.next_step)}</p>`;continue}
+      const good=r.manner.moves.every(m=>m.status==='met')&&!r.manner.fit_failures.length&&!r.grammar.errors.length;
+      html+=`<p class="${good?'ok':'no'}">${good?'The model answer does everything this task asks for.':'The model answer does not pass yet.'}</p><ul>`+
+        r.manner.moves.map(m=>`<li>${esc(m.id)} ${esc(m.name)}: <span class="${m.status==='met'?'ok':'no'}">${m.status.replace('_',' ')}</span>${m.evidence?' (“'+esc(m.evidence)+'”)':''}</li>`).join('')+
+        r.manner.fit_failures.map(f=>`<li class="no">Fit check failed: ${esc(f.check.replace(/_/g,' '))}${f.phrase?' (“'+esc(f.phrase)+'”)':''}</li>`).join('')+
+        r.grammar.errors.map(e=>`<li class="no">Grammar: “${esc(e.said)}” should be “${esc(e.fix)}”</li>`).join('')+'</ul>';
+    }
+  }
+  $('#result').innerHTML=`<div class="check">${html||'<p class="soft">Nothing to check yet.</p>'}</div>`;
+  return!problems.length;
+}
+function paintSaved(){
+  const all=store.get('boo-tasks',[]);
+  $('#saved').innerHTML=all.length?all.map((x,i)=>`<div class="saved"><b>${esc(x.title)} <span class="soft">${esc(x.id)} · version ${esc(x.version||1)}</span></b><button type="button" class="small" data-edit="${i}">Edit</button><button type="button" class="small" data-del="${i}">Delete</button></div>`).join(''):'<p class="soft">No tasks saved yet. The five ready-made tasks are always in BOO’s Talk mode.</p>';
+  $('#saved').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{t=JSON.parse(JSON.stringify(all[+b.dataset.edit]));draw();$('#result').innerHTML='';$('#form').scrollIntoView({behavior:'smooth'})});
+  $('#saved').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete “'+all[+b.dataset.del].title+'”?')){all.splice(+b.dataset.del,1);store.set('boo-tasks',all);paintSaved()}});
+}
+$('#lo').innerHTML=Tasks.TEMPLATES.map((x,i)=>`<option value="${i}">${esc(x.module)}: ${esc(x.title)}</option>`).join('');
+const note=()=>{const x=Tasks.TEMPLATES[+$('#lo').value];$('#lonote').textContent='Delivery that matters: '+x.delivery+'. Voice checks: '+x.voiceNote+'.'};
+$('#lo').onchange=note;
+$('#load').onclick=()=>{t=fromTemplate(Tasks.TEMPLATES[+$('#lo').value]);draw();$('#result').innerHTML=''};
+$('#check').onclick=check;
+$('#save').onclick=()=>{
+  if(!check()){$('#result').scrollIntoView({behavior:'smooth'});return}
+  const all=store.get('boo-tasks',[]),i=all.findIndex(x=>x.id===t.id);
+  if(Tasks.READY.some(x=>x.id===t.id)){alert('That task ID belongs to a ready-made task. Please change the ID.');return}
+  if(i>=0){t.version=(all[i].version||1)+1;all[i]=t}else all.push(t);     // saving again makes a new version of the setup
+  store.set('boo-tasks',JSON.parse(JSON.stringify(all)));paintSaved();draw();
+  $('#result').insertAdjacentHTML('beforeend','<p class="ok" style="margin-top:8px">Saved. It is now in BOO’s Talk mode on this browser.</p>');
+};
+$('#export').onclick=()=>{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(store.get('boo-tasks',[]),null,1)],{type:'application/json'}));l.download='boo-speaking-tasks.json';l.click()};
+$('#import').onchange=async e=>{
+  try{
+    const got=JSON.parse(await e.target.files[0].text()),all=store.get('boo-tasks',[]);
+    [].concat(got).filter(x=>x&&x.id&&Array.isArray(x.moves)).forEach(x=>{const i=all.findIndex(o=>o.id===x.id);if(i>=0)all[i]=x;else all.push(x)});
+    store.set('boo-tasks',all);paintSaved();
+  }catch(err){alert('That file could not be read as tasks.')}
+  e.target.value='';
+};
+note();t=fromTemplate(Tasks.TEMPLATES[0]);draw();paintSaved();
+}
+</script>
+</body>
+</html>

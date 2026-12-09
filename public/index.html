@@ -48,6 +48,9 @@ body.listening .hint{color:#7fe3ee}
 .readcard div{display:flex;gap:8px;flex-wrap:wrap}
 .readcard button{background:none;border:1px solid var(--line);padding:0 14px}
 .readcard #next{background:#fff;color:#33276b;border:0}
+#situation{font-size:17px;font-weight:700;line-height:1.4;margin:2px 0 4px}
+#listener{display:block;margin:0 0 10px}
+.readcard a{align-self:center;color:var(--accent);font-weight:800;font-size:14px}
 /* BOO's notes on the last thing you said */
 .log{width:100%;display:flex;flex-direction:column;gap:8px}
 .log:empty{display:none}
@@ -72,6 +75,31 @@ body.listening .hint{color:#7fe3ee}
 .marks{margin:6px 0 0;color:var(--soft);font-weight:700}.marks b{color:var(--ink)}
 .fix h4{font-size:13px;margin:10px 0 0;color:var(--soft);font-weight:800}
 .fix h4+ul{margin-top:2px}.fix li .chip{margin:2px 0}
+/* Talk mode results: summary, next step, then tabs for your words, what to work on, and tips */
+.fix h3 .band{font-weight:800;margin-inline-start:6px}
+.well{margin:6px 0 0;padding-inline-start:18px}.well li::marker{color:var(--lime)}
+.nextstep{margin:10px 0 0;padding:8px 12px;border-radius:10px;background:rgba(183,162,255,.18)}
+.tabs{display:flex;gap:4px;margin:12px 0 0;background:rgba(0,0,0,.25);padding:3px;border-radius:12px}
+.tabs button{flex:1;min-height:40px;background:none;font-size:13px;border-radius:9px;padding:0 4px}
+.tabs button[aria-selected=true]{background:#fff;color:#33276b}
+.panel[hidden]{display:none}.panel ul{margin:8px 0 0;padding-inline-start:18px}.panel li{margin:0 0 6px}
+.panel .none{margin:8px 0 0;color:var(--soft)}
+.said{font-size:17px;font-weight:600;line-height:2.1;margin:8px 0 0}
+.said .w{cursor:pointer;border-radius:4px;padding:1px 0}
+.said .mv{box-shadow:inset 0 -3px var(--lime)}.said .mvhalf{box-shadow:inset 0 -3px #f0b65a}
+.said .ban{background:rgba(255,107,74,.32);box-shadow:none}
+.said .gram{text-decoration:underline wavy var(--bad) 2px;text-underline-offset:5px}
+.said .key{font-weight:800;color:var(--lime)}.said .keymiss{font-weight:800;color:#f0b65a}
+.said .filler{color:var(--soft);font-style:italic}
+.said .gap{color:#f0b65a;font-style:normal;font-weight:800;margin-inline-start:4px}
+.tone{min-height:32px;min-width:32px;padding:0 4px;margin-inline-start:4px;border-radius:8px;font-size:17px;line-height:1;vertical-align:middle}
+.tone.ok{background:rgba(123,228,149,.25);color:var(--lime)}.tone.no{background:rgba(255,107,74,.32);color:#ffc2b5}
+.legend{font-size:12.5px;color:var(--soft);margin:8px 0 0;line-height:1.5}
+.legend b{color:var(--ink)}
+.play{min-height:32px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:none;font-size:13px;margin-inline-start:6px;white-space:nowrap}
+.teacher{margin:12px 0 0;font-size:12.5px;color:var(--soft)}.teacher summary{cursor:pointer;font-weight:800;color:var(--ink);min-height:32px}
+.teacher table{border-collapse:collapse;width:100%}.teacher td{padding:3px 8px 3px 0;vertical-align:top;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.teacher td:first-child{color:var(--ink);font-weight:700;white-space:nowrap}
 .modes{display:flex;gap:4px;background:rgba(0,0,0,.28);padding:4px;border-radius:14px}
 .modes button{background:none;padding:4px 20px;min-height:40px;border-radius:10px}
 .modes button[aria-pressed=true]{background:#fff;color:#33276b}
@@ -80,7 +108,13 @@ body.listening .hint{color:#7fe3ee}
 <body>
 <main>
 <header class="top"><h1>BOO</h1><span>XP <b id="xp">0</b> · <b id="streak">0</b>-day streak</span></header>
-<div class="bar"><select id="scene" aria-label="Situation"></select></div>
+<div class="bar"><select id="scene" aria-label="Speaking task"></select></div>
+<section class="readcard" id="taskcard" hidden>
+  <small>The situation</small>
+  <p id="situation"></p>
+  <small id="listener"></small>
+  <div><button type="button" id="again">Hear their line</button><a href="/setup.html" id="setuplink" hidden>Set up tasks</a></div>
+</section>
 <section class="readcard" id="readcard" hidden>
   <small>Read this aloud</small>
   <p id="sentence"></p>
@@ -101,20 +135,14 @@ body.listening .hint{color:#7fe3ee}
 </main>
 <script src="/sdk/speech.js"></script>
 <script src="/read-rules.js"></script>
+<script src="/voice.js"></script>
+<script src="/delivery-rules.js"></script>
+<script src="/tasks.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const SCENES=[
- ["free","Free talk",""],
- ["classmate","Meeting a new classmate","Hi! I'm Boo. I just joined this class. What's your name?"],
- ["manager","Greeting your manager in the morning","Good morning. Did you finish the report?"],
- ["party","Leaving a friend's party","Oh, you're getting your coat already?"],
- ["phone","Ending a phone call with a customer","Okay, I think that answers all my questions."],
- ["directions","Asking a stranger for directions","Yes? Can I help you with something?"],
- ["interview","Starting a job interview","Please, have a seat. How are you today?"]
-];
-let mode='repeat',scene='free',history=[],aiOn=false,busy=false;
+let mode='repeat',aiOn=false,busy=false;
 const boo=$('#boo'),bubble=$('#bubble'),log=$('#log');
 
 /* ---------- XP & streak (this browser only) ---------- */
@@ -163,13 +191,14 @@ function browserSay(text,{pitch=1.3,rate=1,how}={}){
     try{const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.pitch=pitch;u.rate=rate;u.onstart=()=>talking(true,how);u.onend=u.onerror=()=>{talking(false);res()};speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(()=>{talking(false);res()},Math.max(2500,text.length*90))}catch(e){talking(false);res()}
   });
 }
-let audio=null,stopListening=null;
-function hush(){if(audio)audio.pause();try{speechSynthesis.cancel()}catch(e){}}
+let audio=null,player=null,stopListening=null;
+function hush(){if(audio)audio.pause();if(player)player.pause();try{speechSynthesis.cancel()}catch(e){}}
 async function speak(text,opts={}){
-  if(stopListening)stopListening();
+  if(stopListening&&!opts.inTask)stopListening();
+  if(player)player.pause();
   if(!opts.keep)bubble.textContent=text;
   try{
-    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,squeak:!!opts.squeak})});
+    const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,squeak:!!opts.squeak,fast:!!opts.fast})});
     if(!r.ok)throw new Error(r.status);
     const url=URL.createObjectURL(await r.blob());
     if(audio){audio.pause();talking(false)}
@@ -183,21 +212,6 @@ async function speak(text,opts={}){
 
 /* ---------- conversation log ---------- */
 function youSaid(html){const d=document.createElement('div');d.className='msg';d.innerHTML='<small>You said</small>'+html;log.append(d)}
-function addFix(r,orig){
-  const d=document.createElement('div');d.className='fix';
-  const sc=Math.max(0,Math.min(100,+r.score||0));
-  const cls=sc>=80?'':sc>=50?' mid':' low';
-  const ms=(r.mistakes||[]).slice(0,5);
-  d.innerHTML=`<h3><span>BOO's notes</span><span class="score${cls}">${sc}/100</span></h3>`+
-   (ms.length?`<ul>${ms.map(m=>`<li><s>${esc(m.wrong)}</s> → <ins>${esc(m.right)}</ins> — ${esc(m.why)}</li>`).join('')}</ul>`+
-     (r.corrected&&r.corrected.trim()!==orig.trim()?`<p style="margin:8px 0 0">Better: <ins>${esc(r.corrected)}</ins> <button class="hearFix" style="min-height:32px;padding:2px 10px;border-radius:10px;background:var(--bg);color:var(--ink);border:2px solid var(--line)">Hear</button></p>`:'')
-     :`<p class="good" style="margin:6px 0 0">No grammar mistakes. Nice!</p>`)+
-   (r.tone?`<p style="margin:8px 0 0"><span class="tag">${esc(r.tone)}</span>${esc(r.fit||'')}</p>`:'')+
-   (r.tip?`<p style="margin:6px 0 0"><b>Tip:</b> ${esc(r.tip)}</p>`:'');
-  const hb=d.querySelector('.hearFix');if(hb)hb.onclick=()=>speak(r.corrected);
-  log.append(d);
-}
-
 /* ---------- offline grammar checks (used when Claude isn't available) ---------- */
 const RULES=[
  [/\bi\b/g,'I','"I" is always a capital letter.'],
@@ -226,8 +240,7 @@ function offlineCheck(t){
 async function check(text){
   if(aiOn){
     try{
-      const sc=SCENES.find(s=>s[0]===scene);
-      const r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode,scene:sc[1],opener:sc[2],history})});
+      const r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:'repeat',scene:'Free talk',opener:'',history:[]})});
       if(r.ok){const j=await r.json();if(j&&typeof j==='object')return j}
     }catch(e){}
   }
@@ -405,40 +418,107 @@ async function handle(text,pron){
     await speak(`Oops! Say "${m.right}", not "${m.wrong}".`,{keep:true,explain:true});
     return;
   }
-  youSaid(esc(text));addPron(pron);history.push({r:'u',t:text});
-  mood('think');bubble.textContent='Hmm, let me think…';
-  const r=await check(text);
-  mood(null);if(r.score>=80)mood('happy');
-  history.push({r:'k',t:r.reply||''});
-  addFix(r,text);
-  addXP(r.score>=80?10:5);
-  busy=false;
-  await speak(r.reply||'Boo!');
+}
+
+/* ---------- Talk mode: speaking tasks, scored with the Spoken Delivery Scoring Rules ---------- */
+/* tasks.js holds the tasks, voice.js measures pitch and loudness, and delivery-rules.js gives the score.
+   Add ?view=teacher to the address to see the measurements behind each result. */
+const TEACHER=new URLSearchParams(location.search).get('view')==='teacher';
+const allTasks=()=>Tasks.READY.concat(store.get('boo-tasks',[]).filter(t=>t&&t.id&&Array.isArray(t.moves)));
+const promptsOf=t=>Array.isArray(t.prompts)?t.prompts.filter(p=>p&&p.line):[];
+let task=allTasks()[0];
+function paintTask(){
+  const ts=allTasks();task=ts.find(t=>t.id===task.id)||ts[0];
+  $('#scene').innerHTML=ts.map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('');$('#scene').value=task.id;
+  $('#situation').textContent=task.scenario||'';$('#listener').textContent=task.listener?'You are talking to: '+task.listener:'';
+  $('#again').hidden=!promptsOf(task).length;$('#setuplink').hidden=!TEACHER;
+}
+$('#again').onclick=()=>{if(stopListening)stopListening();const p=promptsOf(task)[0];if(p)speak(p.line,{fast:!!p.fast,keep:!!p.fast})};
+const fmt=v=>String(+(+v).toFixed(2));
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+/* the recording as a sound file, so every piece of feedback can play its own moment */
+function wavUrl(pcm){
+  const b=new DataView(new ArrayBuffer(44+pcm.length*2)),put=(o,t)=>{for(let i=0;i<t.length;i++)b.setUint8(o+i,t.charCodeAt(i))};
+  put(0,'RIFF');b.setUint32(4,36+pcm.length*2,true);put(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);
+  b.setUint32(24,16000,true);b.setUint32(28,32000,true);b.setUint16(32,2,true);b.setUint16(34,16,true);put(36,'data');b.setUint32(40,pcm.length*2,true);
+  for(let i=0;i<pcm.length;i++)b.setInt16(44+i*2,Math.max(-32768,Math.min(32767,pcm[i]*32767)),true);
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+}
+/* your words, marked: steps you did are underlined, key words are bold, and an arrow shows your tone at the end of a key sentence */
+const WENT={rise:'up',fall:'down',level:'neither up nor down'},ARROW={rise:'↗',fall:'↘',level:'→'};
+function markedWords(r){
+  const W=r.words,cls=W.map(()=>[]),tip=W.map(()=>'');
+  const span=(at,c,t)=>{if(at)for(let i=at[0];i<=at[1];i++){cls[i].push(c);if(t)tip[i]=t}};
+  r.manner.moves.forEach(m=>span(m.at,m.status==='met'?'mv':'mvhalf',m.name));
+  r.voice.key_words.forEach(k=>span(k.at,k.pass?'key':'keymiss',k.stressed?'Stressed':'Not stressed'));
+  r.grammar.errors.forEach(e=>span(e.at,'gram','Say “'+e.fix+'”'));
+  r.manner.fit_failures.forEach(x=>span(x.at,'ban',''));
+  const ends={},gaps=new Set(r.fluency.pauses.map(p=>p.i)),starts=new Set(r.sentences.map(x=>x[0]));
+  r.voice.contours.forEach(c=>{ends[r.sentences[c.sentence-1][1]]=c});
+  return W.map((w,i)=>{
+    let t=w.w;if(starts.has(i)||t==='i'||/^i'/.test(t))t=t[0].toUpperCase()+t.slice(1);
+    const c=ends[i],title=tip[i]?' title="'+esc(tip[i])+'"':'';
+    const tone=c&&c.measured?`<button type="button" class="tone ${c.pass?'ok':'no'}" data-t="${c.time_s}" aria-label="Your voice went ${WENT[c.measured]} here. Tap to hear it.">${ARROW[c.measured]}</button>`:'';
+    const gap=gaps.has(i)?'<i class="gap" title="A pause in the middle of a phrase">‖</i>':'';
+    return `<span class="w ${cls[i].join(' ')}${w.filler?' filler':''}" data-t="${w.start}"${title}>${esc(t)}</span>${esc(w.punct||'')}${tone}${gap}`;
+  }).join(' ');
+}
+/* teacher view only: the numbers behind the result (semitones, decibels, words a minute) */
+function teacherHTML(r){
+  if(!TEACHER)return'';
+  const rows=[],row=(a,b)=>rows.push(`<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`);
+  (r.log||[]).forEach(l=>row(l.check.replace(/_/g,' '),Object.entries(l).filter(([k])=>k!=='check').map(([k,v])=>k.replace(/_/g,' ')+' '+v).join(' · ')));
+  if(r.voice){
+    r.voice.contours.forEach(c=>row('tone, sentence '+c.sentence,`expected ${c.expected==='rise'?'rise or fall-rise':c.expected==='either'?'rise or fall':c.expected} · measured ${c.measured||'could not be tracked'} · change ${c.change_st} st · at ${c.time_s} s · share of frames with pitch ${c.tracked_share}`));
+    r.voice.key_words.forEach(k=>row('stress, “'+k.word+'”',`pitch ${k.pitch_st} st above the words around it · ${k.louder_db} dB louder · ${k.length_times}× usual length · ${k.stressed?'stressed':'not stressed'}`));
+    r.manner.moves.forEach(m=>row('move '+m.id,`${m.name}: ${m.status.replace('_',' ')}${m.evidence?' (“'+m.evidence+'”)':''}`));
+    r.manner.fit_failures.forEach(x=>row('fit check failed',x.check.replace(/_/g,' ')+(x.phrase?' (“'+x.phrase+'”)':'')));
+    if(r.caps_applied.length)row('caps',r.caps_applied.join(', ').replace(/_/g,' '));
+  }
+  return `<details class="teacher"><summary>Measurements (teacher view)</summary><table>${rows.join('')}</table><p style="margin:8px 0 0"><button type="button" class="play json" style="margin:0">Download this result</button></p></details>`;
+}
+const CAPS={off_task:'The score stops at 4 because the reply did not do the task.',manner_cap:'The score stops at 4 because too much of the task was missing, or it sounded rude.',far_too_short:'The score stops at 4 because the reply was far too short.',move_order_cap:'The score stops at 7 because the steps came in the wrong order.'};
+function showResult(r,pcm,label){
+  const d=document.createElement('div');d.className='fix';
+  const a=pcm&&pcm.length?new Audio(wavUrl(pcm)):null;
+  const play=(t,len)=>{if(!a)return;hush();player=a;clearTimeout(a.stopper);a.currentTime=Math.max(0,t);a.play().catch(()=>{});if(len)a.stopper=setTimeout(()=>a.pause(),len*1000)};
+  const chip=t=>t===null||t===undefined?'':` <button type="button" class="play" data-t="${t}" aria-label="Play your reply from ${clock(t)}">▶ ${clock(t)}</button>`;
+  const items=(list,empty)=>list.length?`<ul>${list.join('')}</ul>`:`<p class="none">${empty}</p>`;
+  if(!r.gate.passed){
+    d.innerHTML=`<h3><span>${esc(label)}</span><span class="score low">${r.score===null?'Not scored':r.score+'/10'}</span></h3><p style="margin:6px 0 0">${esc(r.feedback.next_step)}</p>`+(r.score===null?'<p class="marks">This try was not counted.</p>':'')+teacherHTML(r);
+  }else{
+    const fb=r.feedback,cls=r.score>=8?'':r.score>=5?' mid':' low';
+    d.innerHTML=`<h3><span>${esc(label)}<span class="band score${cls}">${r.band}</span></span><span class="score${cls}">${r.score}/10</span></h3>`+
+     `<p class="marks">Manner <b>${fmt(r.manner.marks)}/5</b> · Voice <b>${fmt(r.voice.marks)}/3</b> · Fluency <b>${fmt(r.fluency.marks)}/1</b> · Grammar <b>${fmt(r.grammar.marks)}/1</b></p>`+
+     r.caps_applied.map(c=>`<p class="marks">${CAPS[c]||''}</p>`).join('')+
+     (fb.did_well.length?`<h4>What you did well</h4><ul class="well">${fb.did_well.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')+
+     `<p class="nextstep"><b>Next step:</b> ${esc(fb.next_step)}</p>`+
+     `<div class="tabs" role="tablist"><button type="button" role="tab" data-p="words" aria-selected="true">Your words</button><button type="button" role="tab" data-p="work" aria-selected="false">Work on${fb.work_on.length?' ('+fb.work_on.length+')':''}</button><button type="button" role="tab" data-p="tips" aria-selected="false">Tips${fb.tips.length?' ('+fb.tips.length+')':''}</button></div>`+
+     `<div class="panel" role="tabpanel" data-p="words"><p class="said">${markedWords(r)}</p><p class="legend"><b>Underlined</b>: a step you did · <b>↗ ↘</b>: your tone at the end · tap any word to hear it from there</p><p style="margin:6px 0 0"><button type="button" class="play" data-t="0" data-all="1" style="margin:0">▶ Hear my reply</button></p></div>`+
+     `<div class="panel" role="tabpanel" data-p="work" hidden>${items(fb.work_on.map(w=>`<li>${esc(w.text)}${chip(w.time_s)}</li>`),'Nothing to fix here. Well done!')}</div>`+
+     `<div class="panel" role="tabpanel" data-p="tips" hidden>${items(fb.tips.map(x=>`<li>${esc(x)}</li>`),'No tips this time.')}</div>`+teacherHTML(r);
+    d.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{d.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));d.querySelectorAll('.panel').forEach(p=>p.hidden=p.dataset.p!==b.dataset.p)});
+    d.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>play(+b.dataset.t-(b.dataset.all?0:0.4),b.dataset.all?0:4));
+  }
+  const j=d.querySelector('.json');
+  if(j)j.onclick=()=>{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(r,null,1)],{type:'application/json'}));l.download=(r.task_id||'result')+'.json';l.click()};
+  log.append(d);return d;
 }
 
 /* ---------- modes ---------- */
-document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{
-  setMode(b.dataset.mode);startScene(mode==='coach'?scene:'free');
-});
+function startMode(){
+  if(stopListening)stopListening();hush();log.innerHTML='';
+  if(mode==='coach'){paintTask();bubble.textContent=promptsOf(task).length?'Read the situation. Then tap me, and I will say their line.':'Read the situation. Then tap me and say your reply.'}
+  else bubble.textContent=mode==='repeat'?"Tap me and say anything. I'll copy you — but better!":'Tap me, then read the sentence aloud. I will check every word, your pace and your pauses!';
+}
+function setMode(m){mode=m;document.body.classList.toggle('coach',m==='coach');$('#readcard').hidden=m!=='read';$('#taskcard').hidden=m!=='coach';document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mode===m))}
+document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{setMode(b.dataset.mode);startMode()});
+$('#scene').onchange=e=>{task=allTasks().find(t=>t.id===e.target.value)||task;startMode()};
 
 /* ---------- tap BOO ---------- */
 let tapTalk=null;
 boo.addEventListener('click',()=>{if(tapTalk)tapTalk();else{mood('surprised');bubble.textContent="I can't hear you yet. Check the server is running and allow the microphone."}});
-
-/* ---------- situations ---------- */
-$('#scene').innerHTML=SCENES.map(s=>`<option value="${s[0]}">${esc(s[1])}</option>`).join('');
-function startScene(id){
-  if(stopListening)stopListening();hush();
-  scene=id;$('#scene').value=id;history=[];log.innerHTML='';
-  const s=SCENES.find(x=>x[0]===id);
-  if(s[2]){history.push({r:'k',t:s[2]});speak(s[2])}
-  else bubble.textContent=mode==='repeat'?"Tap me and say anything. I'll copy you — but better!"
-    :mode==='read'?'Tap me, then read the sentence aloud. I will check every word, your pace and your pauses!'
-    :'Tap me and say hello, introduce yourself, or say goodbye. I will help!';
-}
-function setMode(m){mode=m;document.body.classList.toggle('coach',m==='coach');$('#readcard').hidden=m!=='read';document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mode===m))}
-$('#scene').onchange=e=>startScene(e.target.value);
-setMode('repeat');startScene('free');
+setMode('repeat');startMode();
 
 /* ---------- Azure microphone: tap BOO once, then just talk ---------- */
 /* In Repeat and Talk modes BOO listens again by himself after he answers, like Talking Tom.
@@ -450,8 +530,9 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
   if(c.error){bubble.textContent=c.error;hint.textContent='';return}
   cfg=c;aiOn=c.ai;
   if(!window.SpeechSDK||!navigator.mediaDevices){bubble.textContent='I need a microphone to hear you. Open me on localhost or an https address.';hint.textContent='';return}
-  let rec=null,turn=0,handsFree=false,tidy=null;
-  function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}if(tidy)tidy();mood(null);setHint(false)}
+  let rec=null,turn=0,handsFree=false,tidy=null,talkMic=null,finishTalk=null;
+  const stopMic=()=>{if(talkMic){talkMic.getTracks().forEach(t=>t.stop());talkMic=null}};
+  function stop(){turn++;handsFree=false;if(rec){try{rec.close()}catch(e){}rec=null}if(tidy)tidy();stopMic();mood(null);setHint(false)}
   const PA=(text,miscue)=>new SpeechSDK.PronunciationAssessmentConfig(text,SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,SpeechSDK.PronunciationAssessmentGranularity.Word,miscue);
   /* Read mode: two listeners share one microphone. "rec" knows the sentence; "other" does not,
      so it reports what was really said. The scoring rules need both. */
@@ -494,9 +575,100 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       });
     }catch(e){if(my!==turn)return;rec=null;if(tidy)tidy();handsFree=false;mood(null);setHint(false);bubble.textContent=e&&e.name==='NotAllowedError'?'Please allow the microphone, then tap me again.':'Could not reach Azure. Check the server.'}
   }
+  /* Talk mode. BOO says the other person's line, then records your reply. The same sound goes to Azure
+     (for the words and their timings) and to voice.js (for pitch and loudness). Nothing is cleaned up by
+     the browser first, because noise removal and auto volume would change what the rules measure. */
+  const MIC={audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}};
+  const TAP="registerProcessor('tap',class extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}})";
+  function record(my,setup){
+    return new Promise(async finish=>{
+      const chunks=[],segs=[];let raw=[],rawN=0,ctx=null,node=null,push=null,over=false,timer=null,startAt=0,heardAt=0,heard=false,ready;
+      const done=new Promise(x=>ready=x);
+      const send=()=>{                       // hand on what the microphone has collected, as 16 kHz sound
+        if(!rawN)return;
+        const all=new Float32Array(rawN);let at=0;raw.forEach(c=>{all.set(c,at);at+=c.length});raw=[];rawN=0;
+        const x=Voice.resample(all,ctx.sampleRate);if(!x.length)return;
+        chunks.push(x);const pcm=new Int16Array(x.length);for(let i=0;i<x.length;i++)pcm[i]=Math.max(-32768,Math.min(32767,x[i]*32767));
+        push.write(pcm.buffer);
+      };
+      const end=async keep=>{
+        if(over)return;over=true;clearInterval(timer);finishTalk=null;tidy=null;
+        try{if(node){node.disconnect();if(node.port)node.port.onmessage=null;node.onaudioprocess=null}}catch(e){}
+        const r=rec;rec=null;
+        if(keep&&r&&push){
+          try{send();push.close()}catch(e){}
+          setHint(false);mood('think');bubble.textContent='Let me think…';
+          await Promise.race([done,new Promise(x=>setTimeout(x,12000))]);     // Azure sends its last words
+        }
+        try{if(r)r.close()}catch(e){}try{if(ctx)ctx.close()}catch(e){}
+        if(!keep)return finish(null);
+        let n=0;chunks.forEach(c=>n+=c.length);const pcm=new Float32Array(n);let at=0;chunks.forEach(c=>{pcm.set(c,at);at+=c.length});
+        finish({pcm,segs});
+      };
+      tidy=()=>end(false);
+      try{
+        const {token,region}=await (await fetch('/api/token')).json();
+        if(my!==turn)return end(false);
+        const AC=window.AudioContext||window.webkitAudioContext;
+        try{ctx=new AC({sampleRate:16000})}catch(e){ctx=new AC()}
+        try{await ctx.resume()}catch(e){}
+        push=SpeechSDK.AudioInputStream.createPushStream(SpeechSDK.AudioStreamFormat.getWaveFormatPCM(16000,16,1));
+        const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
+        rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromStreamInput(push));PA('',false).applyTo(rec);
+        rec.recognizing=(_,e)=>{if(my!==turn||over)return;heard=true;heardAt=Date.now();if(e.result.text)bubble.textContent=e.result.text};
+        rec.recognized=(_,e)=>{try{if(e.result.text){heard=true;heardAt=Date.now();segs.push(JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult)))}}catch(x){}};
+        rec.sessionStopped=rec.canceled=()=>ready();
+        await new Promise((ok,bad)=>rec.startContinuousRecognitionAsync(ok,bad));
+        if(my!==turn)return end(false);
+        const src=ctx.createMediaStreamSource(talkMic),quiet=ctx.createGain();quiet.gain.value=0;quiet.connect(ctx.destination);
+        const take=c=>{if(over)return;raw.push(c);rawN+=c.length;if(rawN>=ctx.sampleRate/5)send()};
+        try{
+          await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP],{type:'application/javascript'})));
+          node=new AudioWorkletNode(ctx,'tap');node.port.onmessage=e=>take(e.data);
+        }catch(e){node=ctx.createScriptProcessor(4096,1,1);node.onaudioprocess=e=>take(new Float32Array(e.inputBuffer.getChannelData(0)))}
+        if(my!==turn)return end(false);
+        src.connect(node);node.connect(quiet);
+        startAt=heardAt=Date.now();finishTalk=()=>end(true);
+        setHint(true);hint.textContent='Recording… tap BOO when you finish';mood('listen');bubble.textContent="I'm listening…";
+        const longest=Math.max(60,((setup.length||{}).max||60)*1.5)*1000;
+        // stop by itself after 5 quiet seconds, if nothing is said for 20 seconds, or at the longest allowed time
+        timer=setInterval(()=>{const now=Date.now();if(now-startAt>longest||(heard&&now-heardAt>5000)||(!heard&&now-startAt>20000))end(true)},250);
+      }catch(e){console.warn(e);const mine=my===turn;await end(false);if(mine){stop();bubble.textContent='Could not reach Azure. Check the server.'}}
+    });
+  }
+  async function listenTask(my){
+    const prompts=promptsOf(task),count=Math.max(1,prompts.length),scores=[],tries=store.get('boo-tries',{});let last=null;
+    log.innerHTML='';
+    try{talkMic=await navigator.mediaDevices.getUserMedia(MIC)}
+    catch(e){if(my===turn){handsFree=false;bubble.textContent=e&&e.name==='NotAllowedError'?'Please allow the microphone, then tap me again.':'I could not find a microphone.'}return}
+    if(my!==turn){stopMic();return}
+    for(let pi=0;pi<count;pi++){
+      const p=prompts[pi],setup=Tasks.forPrompt(task,pi);
+      if(p){bubble.textContent=p.fast?'Listen carefully…':p.line;await speak(p.line,{fast:!!p.fast,keep:true,inTask:true});if(my!==turn)return}
+      const got=await record(my,setup);
+      if(my!==turn||!got)return;
+      const r=DeliveryRules.score(setup,DeliveryRules.fromAzure(got.segs),Voice.analyse(got.pcm,16000));
+      mood(null);last=r;
+      if(r.score!==null){tries[task.id]=(tries[task.id]||0)+1;store.set('boo-tries',tries)}     // a poor recording does not use up a try
+      showResult(r,got.pcm,count>1?`Reply ${pi+1} of ${count}`:'Your reply'+(tries[task.id]>1?' · try '+tries[task.id]:''));
+      if(!r.gate.passed){stopMic();handsFree=false;mood(r.score===null?'surprised':'sad');await speak(r.feedback.next_step);return}
+      scores.push(r.score);
+    }
+    stopMic();handsFree=false;
+    const score=Math.floor(scores.reduce((a,b)=>a+b,0)/scores.length+1e-9),cls=score>=8?'':score>=5?' mid':' low';
+    if(count>1){
+      const d=document.createElement('div');d.className='fix';
+      d.innerHTML=`<h3><span>Task score<span class="band score${cls}">${score>=8?'Secure':score>=5?'Developing':'Beginning'}</span></span><span class="score${cls}">${score}/10</span></h3><p class="marks">The average of your ${count} replies (${scores.join(', ')}).</p>`;
+      log.prepend(d);
+    }
+    mood(score>=8?'celebrate':score>=5?'happy':'oops');addXP(score>=8?10:5);
+    const first=last.feedback.work_on[0];
+    await speak(`${score} out of 10. ${first?first.text:'You did everything this task asks for. Great job!'}`);
+  }
   async function listen(){
     const my=++turn;
     if(mode==='read')return listenRead(my);
+    if(mode==='coach')return listenTask(my);
     try{
       const {token,region}=await (await fetch('/api/token')).json();
       if(my!==turn)return;
@@ -521,8 +693,9 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       });
     }catch(e){if(my!==turn)return;rec=null;handsFree=false;mood(null);setHint(false);bubble.textContent='Could not reach Azure. Check the server.'}
   }
-  stopListening=()=>{if(rec||tidy)stop()};
+  stopListening=()=>{if(rec||tidy||talkMic)stop()};
   tapTalk=()=>{
+    if(finishTalk){finishTalk();return}           // Talk mode: the tap that ends your reply
     if(rec||tidy||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
     hush();handsFree=true;listen();
   };

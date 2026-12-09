@@ -2,10 +2,11 @@
 
 BOO is a little ghost with headphones that copies what you say, like Talking Tom, but fixes your English mistakes as it repeats you.
 
-- **Voice:** Azure Speech. In Repeat mode BOO squeaks in a high-pitched voice. In Talk mode it uses its normal voice.
-- **Mic:** Azure speech-to-text. There is no typing box or Send button: tap BOO once and talk. In Repeat and Talk modes BOO listens again by himself after he answers, and stops when you go quiet or tap him. In Read mode you tap for each try.
-- **Grammar checks:** with an Anthropic API key, Claude checks your grammar and tone. Without one, BOO uses a short list of built-in rules.
-- **Pronunciation:** Azure Pronunciation Assessment scores how you sound whenever you use the mic, and lists words to practise. Tap a word to hear BOO say it.
+- **Voice:** Azure Speech. In Repeat mode BOO squeaks in a high-pitched voice. In Talk and Read modes it uses its normal voice.
+- **Mic:** Azure speech-to-text. There is no typing box or Send button: tap BOO once and talk. In Repeat mode BOO listens again by himself after he answers, and stops when you go quiet or tap him. In Talk and Read modes you tap for each try.
+- **Repeat mode:** BOO repeats what you said with the mistakes fixed. With an Anthropic API key, Claude checks your grammar. Without one, BOO uses a short list of built-in rules.
+- **Talk mode:** a speaking task. BOO says the other person's line, you reply, and BOO scores your reply out of 10 using the Spoken Delivery Scoring Rules. See "Talk mode scoring rules" below.
+- **Pronunciation:** in Repeat mode, Azure Pronunciation Assessment scores how you sound and lists words to practise. Tap a word to hear BOO say it.
 - **Read mode:** BOO shows a sentence and you read it aloud. BOO marks the reading out of 10 using the Read-Aloud Scoring Rules: accuracy out of 4, pace out of 3 and phrasing out of 3. See "Read mode scoring rules" below.
 
 ## Folder
@@ -17,6 +18,11 @@ kiki-talk-coach/
 ├── vercel.json        tells Vercel how to host the project
 ├── public/index.html  the BOO app
 ├── public/read-rules.js  the Read-Aloud Scoring Rules (how Read mode marks a reading)
+├── public/delivery-rules.js  the Spoken Delivery Scoring Rules (how Talk mode scores a reply)
+├── public/voice.js    measures pitch and loudness from a recording
+├── public/tasks.js    the Talk mode tasks and the 23 LO checklists
+├── public/setup.html  the task setup screen
+├── test/              the scoring rules' test cases (npm test)
 ├── public/boo-character.webp  BOO's 16 poses
 ├── public/sdk/        Azure's speech library for the browser
 ├── package.json
@@ -108,6 +114,60 @@ Pace and phrasing are marked separately: reading word by word, too fast or too s
 - Small-word swaps are caught only when Azure also hears the word as slightly off, so some are missed.
 - Same-meaning swaps use a short built-in list of word pairs (`SYNONYMS` in `public/read-rules.js`). Other swaps count as a normal error.
 - Skipping a whole line and reading the title apply to longer passages; Read mode shows one sentence at a time.
+
+## Talk mode scoring rules
+
+Talk mode is a speaking task scorer. It follows the "Spoken Delivery Scoring Rules" doc: it scores how the learner sounds (tone, pace, pauses) and how they come across (politeness, directness, firmness), with no human marking.
+
+How a task runs:
+
+1. The learner picks a task and reads the situation.
+2. They tap BOO. BOO says the other person's line.
+3. BOO records the reply. The learner taps BOO to finish, or BOO stops after 5 quiet seconds.
+4. BOO shows the result: a score out of 10, the band (Secure 8–10, Developing 5–7, Beginning 0–4), what went well, the next step, and three tabs: the learner's words with marks, up to three points to work on, and tips. Voice points have a play button that plays the recording from that moment.
+
+The score has four parts:
+
+| Part | Marks | What is checked |
+| --- | --- | --- |
+| Manner | 5 | The required moves and their order (3 marks). Politeness, directness, firmness, register, not-allowed phrases, and whether the voice matches the words (2 marks) |
+| Voice | 3 | Tone at the end of key sentences, stress on key words, pitch variety |
+| Fluency | 1 | Pace, pauses inside phrases, fillers |
+| Grammar | 1 | 1 × (1 − 4 × errors ÷ words) |
+
+The total is rounded down. Three caps apply: Manner under 2 caps the score at 4, a far-too-short reply caps it at 4, and moves in the wrong order cap it at 7.
+
+Before scoring, BOO runs the gate checks in order: poor recording (not scored, and the try is not counted), no answer, not English, off-task, far too short.
+
+Where things are:
+
+| File | What it holds |
+| --- | --- |
+| `public/delivery-rules.js` | Every rule. All thresholds are in the `SETTINGS` block at the top, so they can be tuned without touching the rules |
+| `public/voice.js` | Measures pitch (in semitones, against the speaker's own voice) and loudness (in dB) from the recording |
+| `public/tasks.js` | Five ready tasks (the doc's worked cases) and a starting checklist for each of the 23 Level 1 LOs |
+| `public/setup.html` | The task setup screen for question setters |
+| `test/delivery.test.js` | The doc's test cases. Run them with `npm test` |
+
+### Teacher view
+
+Add `?view=teacher` to the address (for example `http://localhost:3000/?view=teacher`). Each result then shows the measurements behind it (semitones, decibels, words a minute, move status) and a button to download the result as a file. Learners don't see these. Talk mode also shows a "Set up tasks" link in this view.
+
+### Set up a task
+
+Open `/setup.html`. Pick one of the 23 LOs to load its checklist, then add the scenario, the other person's lines, and the accepted phrases. "Check the model answer" shows whether your model answer meets every move. Saved tasks appear in Talk mode.
+
+Tasks are saved in the browser you used. To use them on another device, download them and add the file there.
+
+### What it can and can't do yet
+
+- **Moves are matched by phrases, not by meaning.** The doc asks for matching by meaning. That needs a language model, and no Anthropic key is set. So a learner who does a move in words the setter didn't list gets "Missing". Give each move a generous list of accepted phrases.
+- **Only Hindi is caught by the "not English" check.** Azure writes Hindi in Roman letters, and BOO looks for common Hindi words. Replies in other languages end as off-task (capped at 4), not as "Answer in English".
+- **The other person's line is spoken by BOO's voice**, not a recording. A setter can't upload audio yet.
+- **Tried with computer voices, not people.** All 25 of the doc's test replies give the expected score when spoken by synthesised voices. The doc asks for a tester's recordings, and for 30–50 real learner recordings to tune the thresholds before launch. Both still need doing.
+- **One "um" in a short reply counts.** The doc's rule is "more than 5 fillers per 100 words", so one "um" in a 10-word reply loses a quarter mark. BOO rounds the rate to a whole number, which is how the doc's own filler test case works.
+- **Results are not stored.** BOO counts tries per task in the browser, and a poor recording doesn't use one. There is no limit on tries and no teacher dashboard.
+- Grammar is checked with a short list of common errors, each with one exact correction. Azure fixes some small slips itself, so some errors are missed.
 
 ## Change the Read mode sentences
 
