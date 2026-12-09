@@ -145,6 +145,7 @@ How a task runs:
 
 1. The learner picks a task and reads the situation.
 2. They tap BOO. BOO says the other person's line. The line and the learner's reply are shown as a dialogue on the task card. If the learner says "say it again", "repeat slowly", "I didn't understand" or "I have a problem with this line", BOO repeats only that line (slowly if asked) and listens again. That request is not scored and does not use up a try.
+   After the score, the card also has **BOO's notes**: how the reply sounded to this listener (for example "too blunt"), the words to fix, and a good way to say it (the task's model answer, which BOO can speak). If the score is under 10, BOO says the model answer aloud.
 3. BOO records the reply. The learner taps BOO to finish, or BOO stops after 4 quiet seconds (after 2 he asks "Finished?").
 4. BOO shows the result: a score out of 10, the band (Secure 8–10, Developing 5–7, Beginning 0–4), what went well, the next step, and three tabs: the learner's words with marks, up to three points to work on, and tips. Voice points have a play button that plays the recording from that moment.
 

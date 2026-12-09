@@ -69,6 +69,11 @@ body.listening .hint{color:#7fe3ee}
 .fix .good{color:var(--lime);font-weight:800;margin:0}.fix ul{margin:6px 0 0;padding-inline-start:18px}
 .fix s{color:var(--bad)}.fix ins{color:var(--lime);text-decoration:none;font-weight:800}
 .tag{font-weight:800;margin-inline-end:6px}
+/* Talk mode, BOO's notes: how you sounded, words to fix, and a good way to say it */
+.notes p{margin:4px 0 0}.notes .tag{display:inline-block;padding:0 8px;border-radius:999px;background:rgba(255,107,74,.32);color:#ffc2b5}
+.notes .tag.ok{background:rgba(123,228,149,.25);color:var(--lime)}
+.notes .model{font-size:17px;font-weight:700;line-height:1.45;padding:8px 12px;border-radius:10px;background:rgba(0,0,0,.25)}
+.notes .model .play{display:inline-flex;align-items:center;margin:6px 0 0;font-weight:800}
 .pron{align-self:center;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;font-size:13px;color:var(--soft)}
 .chip{min-height:32px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:none;font-size:13px}
 .words{font-size:17px;font-weight:600;line-height:1.9;margin:8px 0 0}
@@ -549,7 +554,26 @@ function teacherHTML(r){
   return `<details class="teacher"><summary>Measurements (teacher view)</summary><table>${rows.join('')}</table><p style="margin:8px 0 0"><button type="button" class="play json" style="margin:0">Download this result</button></p></details>`;
 }
 const CAPS={off_task:'The score stops at 4 because the reply did not do the task.',manner_cap:'The score stops at 4 because too much of the task was missing, or it sounded rude.',far_too_short:'The score stops at 4 because the reply was far too short.',move_order_cap:'The score stops at 7 because the steps came in the wrong order.'};
-function showResult(r,pcm,label){
+/* BOO's notes, the way the old Talk mode gave them: how you sounded to this listener, the words to fix, and a good way to say it. */
+const SOUNDED={
+  politeness:['too blunt',x=>`${x.phrase?'“'+x.phrase+'” sounded like an order. ':'It sounded like an order. '}Add “please”, “could you” or “sorry”.`],
+  directness_indirect:['too direct',()=>'This listener likes a softer ask. Lead in first, then ask with “could you” or “I was wondering if”.'],
+  directness_direct:['too indirect',()=>'This listener wants it plain. Say your main point early, in simple words.'],
+  firmness:['not firm',x=>`${x.phrase?'“'+x.phrase+'” made you sound unsure. ':''}Say it once, plainly, without “maybe” or “sorry”.`],
+  register:['too casual',x=>`${x.phrase?'“'+x.phrase+'” is too casual here. ':''}Use full, formal words.`],
+  abrupt_delivery:['sounded abrupt',()=>'Your words were polite, but your voice was flat and fast. Slow down and let your voice move.'],
+  rising_heat:['sounded heated',()=>'You got louder and faster at the end. Keep your voice steady.'],
+  not_allowed:['avoid this',x=>`Do not say “${x.phrase}” here${x.why?': '+String(x.why).replace(/\.$/,''):''}.`]
+};
+function notesHTML(r,model){
+  const seen=new Set(),tone=r.manner.fit_failures.filter(x=>SOUNDED[x.check]&&!seen.has(x.check)&&seen.add(x.check)).slice(0,3);
+  const fixes=r.grammar.errors.slice(0,4);
+  return `<div class="notes"><h4>How you sounded</h4>`+
+    (tone.length?tone.map(x=>`<p><span class="tag">${SOUNDED[x.check][0]}</span>${esc(SOUNDED[x.check][1](x))}</p>`).join(''):`<p><span class="tag ok">right for this listener</span>Your tone suited the situation.</p>`)+
+    (fixes.length?`<h4>Fix these words</h4><ul>${fixes.map(e=>`<li><s>${esc(e.said)}</s> → <ins>${esc(e.fix)}</ins></li>`).join('')}</ul>`:'')+
+    (model?`<h4>${r.score>=10?'Another good way to say it':'A good way to say it'}</h4><p class="model">“${esc(model)}”<br><button type="button" class="play hearmodel" aria-label="Hear BOO say it">▶ Hear BOO say it</button></p>`:'')+`</div>`;
+}
+function showResult(r,pcm,label,model){
   const d=document.createElement('div');d.className='fix';
   const a=pcm&&pcm.length?new Audio(wavUrl(pcm)):null;
   const play=(t,len)=>{if(!a)return;hush();player=a;clearTimeout(a.stopper);a.currentTime=Math.max(0,t);a.play().catch(()=>{});if(len)a.stopper=setTimeout(()=>a.pause(),len*1000)};
@@ -563,13 +587,14 @@ function showResult(r,pcm,label){
      `<p class="marks">Manner <b>${fmt(r.manner.marks)}/5</b> · Voice <b>${fmt(r.voice.marks)}/3</b> · Fluency <b>${fmt(r.fluency.marks)}/1</b> · Grammar <b>${fmt(r.grammar.marks)}/1</b></p>`+
      r.caps_applied.map(c=>`<p class="marks">${CAPS[c]||''}</p>`).join('')+
      (fb.did_well.length?`<h4>What you did well</h4><ul class="well">${fb.did_well.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')+
-     `<p class="nextstep"><b>Next step:</b> ${esc(fb.next_step)}</p>`+
+     `<p class="nextstep"><b>Next step:</b> ${esc(fb.next_step)}</p>`+notesHTML(r,model)+
      `<div class="tabs" role="tablist"><button type="button" role="tab" data-p="words" aria-selected="true">Your words</button><button type="button" role="tab" data-p="work" aria-selected="false">Work on${fb.work_on.length?' ('+fb.work_on.length+')':''}</button><button type="button" role="tab" data-p="tips" aria-selected="false">Tips${fb.tips.length?' ('+fb.tips.length+')':''}</button></div>`+
      `<div class="panel" role="tabpanel" data-p="words"><p class="said">${markedWords(r)}</p><p class="legend"><b>Underlined</b>: a step you did · <b>↗ ↘</b>: your tone at the end · tap any word to hear it from there</p><p style="margin:6px 0 0"><button type="button" class="play" data-t="0" data-all="1" style="margin:0">▶ Hear my reply</button></p></div>`+
      `<div class="panel" role="tabpanel" data-p="work" hidden>${items(fb.work_on.map(w=>`<li>${esc(w.text)}${chip(w.time_s)}</li>`),'Nothing to fix here. Well done!')}</div>`+
      `<div class="panel" role="tabpanel" data-p="tips" hidden>${items(fb.tips.map(x=>`<li>${esc(x)}</li>`),'No tips this time.')}</div>`+teacherHTML(r);
     d.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{d.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));d.querySelectorAll('.panel').forEach(p=>p.hidden=p.dataset.p!==b.dataset.p)});
     d.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>play(+b.dataset.t-(b.dataset.all?0:0.4),b.dataset.all?0:4));
+    const hm=d.querySelector('.hearmodel');if(hm)hm.onclick=()=>speak(model,{keep:true});
   }
   const j=d.querySelector('.json');
   if(j)j.onclick=()=>{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(r,null,1)],{type:'application/json'}));l.download=(r.task_id||'result')+'.json';l.click()};
@@ -723,7 +748,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
     });
   }
   async function listenTask(my){
-    const prompts=promptsOf(task),count=Math.max(1,prompts.length),scores=[],tries=store.get('boo-tries',{});let last=null;
+    const prompts=promptsOf(task),count=Math.max(1,prompts.length),scores=[],tries=store.get('boo-tries',{});let last=null,lastModel='';
     log.innerHTML='';
     try{talkMic=await navigator.mediaDevices.getUserMedia(MIC)}
     catch(e){if(my===turn){handsFree=false;bubble.textContent=e&&e.name==='NotAllowedError'?'Please allow the microphone, then tap me again.':'I could not find a microphone.'}return}
@@ -750,7 +775,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
       myLine(r.transcript||'(BOO heard nothing)',!r.transcript);
       mood(null);last=r;
       if(r.score!==null){tries[task.id]=(tries[task.id]||0)+1;store.set('boo-tries',tries)}     // a poor recording does not use up a try
-      showResult(r,got.pcm,count>1?`Reply ${pi+1} of ${count}`:'Your reply'+(tries[task.id]>1?' · try '+tries[task.id]:''));
+      showResult(r,got.pcm,count>1?`Reply ${pi+1} of ${count}`:'Your reply'+(tries[task.id]>1?' · try '+tries[task.id]:''),setup.model);lastModel=setup.model;
       if(!r.gate.passed){stopMic();handsFree=false;mood(r.score===null?'surprised':'sad');await speak(r.feedback.next_step);return}
       scores.push(r.score);
     }
@@ -764,6 +789,8 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
     mood(score>=8?'celebrate':score>=5?'happy':'oops');addXP(score>=8?10:5);
     const first=last.feedback.work_on[0];
     await speak(`${score} out of 10. ${first?first.text:'You did everything this task asks for. Great job!'}`);
+    // then, like the old Talk mode, BOO tells you how to say it
+    if(my===turn&&mode==='coach'&&last.score<10&&lastModel&&lastModel.length<500)await speak('You can say it like this. '+lastModel);
   }
   async function listen(){
     const my=++turn;
