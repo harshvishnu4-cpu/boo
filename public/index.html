@@ -50,6 +50,12 @@ body.listening .hint{color:#7fe3ee}
 .readcard #next{background:#fff;color:#33276b;border:0}
 #situation{font-size:17px;font-weight:700;line-height:1.4;margin:2px 0 4px}
 #listener{display:block;margin:0 0 10px}
+/* Talk mode: the dialogue. Their line on the left, your reply on the right. */
+.dialogue{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
+.dialogue li{max-width:90%;padding:8px 12px;border-radius:4px 14px 14px 14px;background:rgba(0,0,0,.26);line-height:1.4;font-weight:600;overflow-wrap:anywhere}
+.dialogue li small{display:block;font-size:12px}
+.dialogue .you{justify-self:end;border-radius:14px 4px 14px 14px;background:rgba(183,162,255,.24)}
+.dialogue .wait span{color:var(--soft);font-style:italic;font-weight:400}
 .readcard a{align-self:center;color:var(--accent);font-weight:800;font-size:14px}
 /* BOO's notes on the last thing you said */
 .log{width:100%;display:flex;flex-direction:column;gap:8px}
@@ -101,7 +107,7 @@ body.listening .hint{color:#7fe3ee}
 .teacher table{border-collapse:collapse;width:100%}.teacher td{padding:3px 8px 3px 0;vertical-align:top;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .teacher td:first-child{color:var(--ink);font-weight:700;white-space:nowrap}
 .modes{display:flex;gap:4px;background:rgba(0,0,0,.28);padding:4px;border-radius:14px}
-.modes button{background:none;padding:4px 20px;min-height:40px;border-radius:10px}
+.modes button{background:none;padding:4px 14px;min-height:40px;border-radius:10px}
 .modes button[aria-pressed=true]{background:#fff;color:#33276b}
 </style>
 </head>
@@ -113,6 +119,7 @@ body.listening .hint{color:#7fe3ee}
   <small>The situation</small>
   <p id="situation"></p>
   <small id="listener"></small>
+  <ol class="dialogue" id="dialogue" aria-label="The dialogue" aria-live="polite"></ol>
   <div><button type="button" id="again">Hear their line</button><a href="/setup.html" id="setuplink" hidden>Set up tasks</a></div>
 </section>
 <section class="readcard" id="readcard" hidden>
@@ -129,6 +136,7 @@ body.listening .hint{color:#7fe3ee}
 <div class="log" id="log" aria-live="polite"></div>
 <div class="modes" role="group" aria-label="Mode">
   <button data-mode="repeat" aria-pressed="true">Repeat</button>
+  <button data-mode="chat" aria-pressed="false">Chat</button>
   <button data-mode="coach" aria-pressed="false">Talk</button>
   <button data-mode="read" aria-pressed="false">Read</button>
 </div>
@@ -237,14 +245,33 @@ function offlineCheck(t){
 }
 
 /* ---------- grammar check (server asks Claude if you added a key) ---------- */
-async function check(text){
+async function check(text,inChat){
   if(aiOn){
     try{
-      const r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:'repeat',scene:'Free talk',opener:'',history:[]})});
-      if(r.ok){const j=await r.json();if(j&&typeof j==='object')return j}
+      const r=await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:inChat?'chat':'repeat',scene:'Free talk',opener:'',history:inChat?chat:[]})});
+      if(r.ok){const j=await r.json();if(j&&typeof j==='object'&&(!inChat||j.reply))return j}
     }catch(e){}
   }
-  return offlineCheck(text);
+  return inChat?offlineChat(text):offlineCheck(text);
+}
+
+/* ---------- Chat mode: BOO answers you and asks something back ---------- */
+/* With an AI key on the server (Azure OpenAI or Claude) BOO really answers what you said. Without one he cannot
+   understand you, so he reacts to a few common things and then asks the next question from this list. */
+let chat=[];                                            // the conversation so far: {r:'u'|'k', t:text}
+const QUESTIONS=["What did you do today?","What is your favourite food?","Who is your best friend? Tell me about them.","What do you like to do after school or work?","What did you eat for breakfast?","Which place do you want to visit one day?","What is your favourite film or show?","What makes you happy?","What will you do this weekend?","Tell me about your family.","What is the weather like today?","Which game or sport do you like?","What is one thing you learned this week?","What do you want to be good at?","Describe your home in two sentences.","What is your favourite festival, and why?"];
+let qAt=Math.floor(Math.random()*QUESTIONS.length);
+const NODS=['Nice!','Oh, I see!','That sounds good!','Thank you for telling me!','Wow!','Interesting!'];
+function offlineChat(t){
+  const r=offlineCheck(t),name=(t.match(/\bmy name is (\w+)/i)||t.match(/\bi am called (\w+)/i)||[])[1];
+  if(/\b(bye|goodbye|see you|take care|good night)\b/i.test(t))return{...r,reply:'Bye-bye! It was nice talking to you. Come back soon!'};
+  const lead=name?`Nice to meet you, ${name[0].toUpperCase()+name.slice(1)}!`
+    :/\bhow are you\b/i.test(t)?"I'm very well, thank you!"
+    :/\b(what is|what's) your name\b/i.test(t)?'My name is BOO. I am a friendly ghost!'
+    :/\bthank(s| you)\b/i.test(t)?"You're welcome!"
+    :/\b(hi|hello|hey|good (morning|afternoon|evening))\b/i.test(t)&&!chat.some(h=>h.r==='k')?'Hello!'
+    :NODS[Math.floor(Math.random()*NODS.length)];
+  return{...r,reply:lead+' '+QUESTIONS[qAt++%QUESTIONS.length]};
 }
 
 /* word diff: what changed between what you said and BOO's fixed version */
@@ -418,6 +445,24 @@ async function handle(text,pron){
     await speak(`Oops! Say "${m.right}", not "${m.wrong}".`,{keep:true,explain:true});
     return;
   }
+  if(mode==='chat'){
+    mood('think');bubble.textContent='…';
+    const r=await check(text,true);
+    if(mode!=='chat'){busy=false;return}                       // you left Chat while BOO was thinking
+    const fixed=(r.corrected||text).trim(),ms=(r.mistakes||[]).filter(m=>m&&m.wrong&&m.right).slice(0,3);
+    const reply=String(r.reply||'Tell me more!').trim();
+    chat.push({r:'u',t:text},{r:'k',t:reply});chat=chat.slice(-12);
+    youSaid(ms.length?wdiff(text,fixed).said:esc(text));addPron(pron);
+    if(ms.length){
+      const f=document.createElement('div');f.className='fix';
+      f.innerHTML='<ul style="margin:0">'+ms.map(m=>`<li><s>${esc(m.wrong)}</s> → <ins>${esc(m.right)}</ins> — ${esc(m.why||'')}</li>`).join('')+'</ul>';
+      log.append(f);
+    }
+    bubble.textContent=reply;mood(null);addXP(ms.length?5:10);busy=false;
+    await speak(reply,{keep:true});
+    return;
+  }
+  busy=false;
 }
 
 /* ---------- Talk mode: speaking tasks, scored with the Spoken Delivery Scoring Rules ---------- */
@@ -432,8 +477,15 @@ function paintTask(){
   $('#scene').innerHTML=ts.map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('');$('#scene').value=task.id;
   $('#situation').textContent=task.scenario||'';$('#listener').textContent=task.listener?'You are talking to: '+task.listener:'';
   $('#again').hidden=!promptsOf(task).length;$('#setuplink').hidden=!TEACHER;
+  startDialogue();
 }
-$('#again').onclick=()=>{if(stopListening)stopListening();const p=promptsOf(task)[0];if(p)speak(p.line,{fast:!!p.fast,keep:!!p.fast})};
+/* The dialogue on the task card: what the other person says (BOO speaks it), then your reply as BOO heard it. */
+let talk=[];                                            // {me:true for your lines, text, wait:true while it is only a hint}
+const speaker=()=>String(task.listener||'').split(/[;,(]/)[0].trim()||'They';
+function paintDialogue(){$('#dialogue').innerHTML=talk.map(l=>`<li class="${l.me?'you':'them'}${l.wait?' wait':''}"><small>${esc(l.me?'You':speaker())}</small><span>${esc(l.text)}</span></li>`).join('')}
+function myLine(text,wait){const l=talk[talk.length-1];if(l&&l.me){l.text=text;l.wait=!!wait;paintDialogue()}}
+function startDialogue(){const p=promptsOf(task)[0];talk=(p?[{text:p.line}]:[]).concat({me:true,wait:true,text:'Tap BOO, then say your reply.'});paintDialogue()}
+$('#again').onclick=()=>{if(stopListening)stopListening();const p=promptsOf(task)[0];if(p)speak(p.line,{fast:!!p.fast})};
 const fmt=v=>String(+(+v).toFixed(2));
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 /* the recording as a sound file, so every piece of feedback can play its own moment */
@@ -509,6 +561,7 @@ function showResult(r,pcm,label){
 function startMode(){
   if(stopListening)stopListening();hush();log.innerHTML='';
   if(mode==='coach'){paintTask();bubble.textContent=promptsOf(task).length?'Read the situation. Then tap me, and I will say their line.':'Read the situation. Then tap me and say your reply.'}
+  else if(mode==='chat'){chat=[];bubble.textContent="Tap me and let's chat! Say hello, or ask me something."}
   else bubble.textContent=mode==='repeat'?"Tap me and say anything. I'll copy you — but better!":'Tap me, then read the sentence aloud. I will check every word, your pace and your pauses!';
 }
 function setMode(m){mode=m;document.body.classList.toggle('coach',m==='coach');$('#readcard').hidden=m!=='read';$('#taskcard').hidden=m!=='coach';document.querySelectorAll('.modes button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mode===m))}
@@ -526,7 +579,7 @@ boo.addEventListener('click',()=>{
 setMode('repeat');startMode();
 
 /* ---------- Azure microphone: tap BOO once, then just talk ---------- */
-/* In Repeat and Talk modes BOO listens again by himself after he answers, like Talking Tom.
+/* In Repeat and Chat modes BOO listens again by himself after he answers, like Talking Tom.
    He stops when you go quiet or tap him. In Read mode you tap for each try. */
 let cfg=null;
 const hint=$('#hint');
@@ -589,7 +642,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
      the browser first, because noise removal and auto volume would change what the rules measure. */
   const MIC={audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}};
   const TAP="registerProcessor('tap',class extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}})";
-  function record(my,setup){
+  function record(my,setup,onWords){
     return new Promise(async finish=>{
       const chunks=[],segs=[];let raw=[],rawN=0,ctx=null,node=null,push=null,over=false,timer=null,startAt=0,heardAt=0,heard=false,asked=false,ready;
       const done=new Promise(x=>ready=x);
@@ -624,7 +677,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
         push=SpeechSDK.AudioInputStream.createPushStream(SpeechSDK.AudioStreamFormat.getWaveFormatPCM(16000,16,1));
         const sc=SpeechSDK.SpeechConfig.fromAuthorizationToken(token,region);sc.speechRecognitionLanguage=cfg.sttLanguage||'en-US';
         rec=new SpeechSDK.SpeechRecognizer(sc,SpeechSDK.AudioConfig.fromStreamInput(push));PA('',false).applyTo(rec);
-        rec.recognizing=(_,e)=>{if(my!==turn||over)return;heard=true;asked=false;heardAt=Date.now();if(e.result.text)bubble.textContent=e.result.text};
+        rec.recognizing=(_,e)=>{if(my!==turn||over)return;heard=true;asked=false;heardAt=Date.now();if(e.result.text){bubble.textContent=e.result.text;if(onWords)onWords(e.result.text)}};
         rec.recognized=(_,e)=>{try{if(e.result.text){if(!heard){heard=true;heardAt=Date.now()}segs.push(JSON.parse(e.result.properties.getProperty(SpeechSDK.PropertyId.SpeechServiceResponse_JsonResult)))}}catch(x){}};
         rec.sessionStopped=rec.canceled=()=>ready();
         await new Promise((ok,bad)=>rec.startContinuousRecognitionAsync(ok,bad));
@@ -638,7 +691,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
         if(my!==turn)return end(false);
         src.connect(node);node.connect(quiet);
         startAt=heardAt=Date.now();finishTalk=()=>end(true);
-        setHint(true);hint.textContent='Recording… tap BOO when you finish';mood('listen');bubble.textContent="I'm listening…";
+        setHint(true);hint.textContent='Recording… tap BOO when you finish';mood('listen');bubble.textContent="I'm listening…";if(onWords)onWords('');
         const longest=Math.max(60,((setup.length||{}).max||60)*1.5)*1000;
         // Stop by itself after 4 quiet seconds, if nothing is said for 20 seconds, or at the longest allowed time.
         // (The rules measure hesitations of 3 seconds, so the wait cannot be shorter.) After 2 quiet seconds BOO asks if you have finished.
@@ -656,12 +709,16 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
     try{talkMic=await navigator.mediaDevices.getUserMedia(MIC)}
     catch(e){if(my===turn){handsFree=false;bubble.textContent=e&&e.name==='NotAllowedError'?'Please allow the microphone, then tap me again.':'I could not find a microphone.'}return}
     if(my!==turn){stopMic();return}
+    talk=[];
     for(let pi=0;pi<count;pi++){
       const p=prompts[pi],setup=Tasks.forPrompt(task,pi);
-      if(p){bubble.textContent=p.fast?'Listen carefully…':p.line;await speak(p.line,{fast:!!p.fast,keep:true,inTask:true});if(my!==turn)return}
-      const got=await record(my,setup);
+      // the dialogue: their line appears as BOO says it, then your reply fills in as you speak
+      if(p)talk.push({text:p.line});talk.push({me:true,wait:true,text:p?'Listen first…':'Get ready…'});paintDialogue();
+      if(p){bubble.textContent=p.line;await speak(p.line,{fast:!!p.fast,keep:true,inTask:true});if(my!==turn)return}
+      const got=await record(my,setup,t=>myLine(t||'Your turn. Speak now.',!t));
       if(my!==turn||!got)return;
       const r=DeliveryRules.score(setup,DeliveryRules.fromAzure(got.segs),Voice.analyse(got.pcm,16000));
+      myLine(r.transcript||'(BOO heard nothing)',!r.transcript);
       mood(null);last=r;
       if(r.score!==null){tries[task.id]=(tries[task.id]||0)+1;store.set('boo-tries',tries)}     // a poor recording does not use up a try
       showResult(r,got.pcm,count>1?`Reply ${pi+1} of ${count}`:'Your reply'+(tries[task.id]>1?' · try '+tries[task.id]:''));
@@ -710,7 +767,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{
   stopListening=()=>{if(rec||tidy||talkMic)stop()};
   tapTalk=()=>{
     if(finishTalk){finishTalk();return}           // Talk mode: the tap that ends your reply
-    if(rec||tidy||handsFree){stop();hush();bubble.textContent='Okay! Tap me when you want to talk.';return}
+    if(rec||tidy||handsFree){stop();hush();if(mode==='coach')startDialogue();bubble.textContent='Okay! Tap me when you want to talk.';return}
     hush();handsFree=true;listen();
   };
   waking=false;if(early){early=false;mood(null);tapTalk()}

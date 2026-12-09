@@ -4,7 +4,8 @@ BOO is a little ghost with headphones that copies what you say, like Talking Tom
 
 - **Voice:** Azure Speech. In Repeat mode BOO squeaks in a high-pitched voice. In Talk and Read modes it uses its normal voice.
 - **Mic:** Azure speech-to-text. There is no typing box or Send button: tap BOO once and talk. In Repeat mode BOO listens again by himself after he answers, and stops when you go quiet or tap him. In Talk and Read modes you tap for each try.
-- **Repeat mode:** BOO repeats what you said with the mistakes fixed. With an Anthropic API key, Claude checks your grammar. Without one, BOO uses a short list of built-in rules.
+- **Repeat mode:** BOO repeats what you said with the mistakes fixed. With an AI key (Azure OpenAI or Anthropic), the AI checks your grammar. Without one, BOO uses a short list of built-in rules.
+- **Chat mode:** BOO answers what you said and asks something back, then listens again. With an AI key he really answers you. Without one he cannot understand you, so he reacts to a few common things (hello, your name, how are you) and asks the next question from a fixed list.
 - **Talk mode:** a speaking task. BOO says the other person's line, you reply, and BOO scores your reply out of 10 using the Spoken Delivery Scoring Rules. See "Talk mode scoring rules" below.
 - **Pronunciation:** in Repeat mode, Azure Pronunciation Assessment scores how you sound and lists words to practise. Tap a word to hear BOO say it.
 - **Read mode:** BOO shows a sentence and you read it aloud. BOO marks the reading out of 10 using the Read-Aloud Scoring Rules: accuracy out of 4, pace out of 3 and phrasing out of 3. See "Read mode scoring rules" below.
@@ -45,7 +46,8 @@ You need Node.js 20.6 or newer (`node -v`).
 4. Open `.env` and fill in:
    - `SPEECH_KEY`: KEY 1 from Azure portal → your Speech resource → Keys and Endpoint
    - `SPEECH_REGION`: the Location/Region shown on that page, such as `centralindia` or `eastus`
-   - `ANTHROPIC_API_KEY`: optional, for smart grammar checks
+   - `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`: optional, so BOO can answer you in Chat mode and check grammar properly (see "Let BOO answer you" below)
+   - `ANTHROPIC_API_KEY`: optional, does the same job with Claude if you have no Azure OpenAI
 5. Start the server:
    ```
    npm start
@@ -58,7 +60,8 @@ You need Node.js 20.6 or newer (`node -v`).
 2. In Vercel, open the project → **Settings → Environment Variables** and add:
    - `SPEECH_KEY`: your Azure Speech key
    - `SPEECH_REGION`: for example `centralindia`
-   - `ANTHROPIC_API_KEY`: optional, for smart grammar checks
+   - `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`, `AZURE_OPENAI_DEPLOYMENT`: optional, so BOO can answer you in Chat mode and check grammar properly (see "Let BOO answer you" below)
+   - `ANTHROPIC_API_KEY`: optional, does the same job with Claude if you have no Azure OpenAI
 3. Redeploy (**Deployments → ⋯ → Redeploy**). Vercel only reads new variables on a new deployment.
 
 Your `.env` file is never uploaded, which is why the keys have to be added in Vercel by hand. If they are missing, BOO's speech bubble says so.
@@ -114,6 +117,25 @@ Pace and phrasing are marked separately: reading word by word, too fast or too s
 - Small-word swaps are caught only when Azure also hears the word as slightly off, so some are missed.
 - Same-meaning swaps use a short built-in list of word pairs (`SYNONYMS` in `public/read-rules.js`). Other swaps count as a normal error.
 - Skipping a whole line and reading the title apply to longer passages; Read mode shows one sentence at a time.
+
+## Let BOO answer you (Chat mode)
+
+The Azure Speech key lets BOO hear and speak. It cannot write a reply. For that BOO needs a language model, and Azure's one is called Azure OpenAI. It is a separate resource in the same Azure account.
+
+1. In the Azure portal, create an **Azure OpenAI** resource (it may be listed under Azure AI Foundry).
+2. Open it in Azure AI Foundry and **deploy a model**. A small, fast one such as `gpt-4o-mini` is enough. Note the deployment name you give it.
+3. From the resource's **Keys and Endpoint** page, copy the endpoint and one key.
+4. Add three lines to `.env` (and the same three in Vercel > Settings > Environment Variables, then redeploy):
+
+   ```
+   AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE-NAME.openai.azure.com
+   AZURE_OPENAI_KEY=your-azure-openai-key
+   AZURE_OPENAI_DEPLOYMENT=the-deployment-name
+   ```
+
+5. Restart with `npm start`. The start-up line should say `AI replies and grammar check: on (Azure OpenAI)`.
+
+These keys stay on the server, like the Speech key. If both Azure OpenAI and `ANTHROPIC_API_KEY` are set, Azure OpenAI is used.
 
 ## Talk mode scoring rules
 

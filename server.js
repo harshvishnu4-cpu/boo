@@ -1,5 +1,5 @@
 // BOO Talk Coach — server side.
-// Keeps your Azure Speech key (and optional Anthropic key) on the server,
+// Keeps your Azure Speech key (and the optional Azure OpenAI or Anthropic key) on the server,
 // and gives the browser only what it needs.
 //
 // On your computer:  npm install   then   npm start   then open http://localhost:3000
@@ -15,6 +15,14 @@ const SPEECH_KEY = process.env.SPEECH_KEY;
 const SPEECH_REGION = process.env.SPEECH_REGION;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
+// Optional: Azure OpenAI writes BOO's replies in Chat mode and checks grammar. Speech keys cannot do this; it is a separate Azure resource.
+const clean = v => String(v || '').trim();
+const AZURE_OPENAI_ENDPOINT = clean(process.env.AZURE_OPENAI_ENDPOINT).replace(/\/openai\/.*$/, '').replace(/\/+$/, '');   // https://NAME.openai.azure.com
+const AZURE_OPENAI_KEY = clean(process.env.AZURE_OPENAI_KEY);
+const AZURE_OPENAI_DEPLOYMENT = clean(process.env.AZURE_OPENAI_DEPLOYMENT);                                             // the name you gave the model when you deployed it
+const AZURE_OPENAI_API_VERSION = clean(process.env.AZURE_OPENAI_API_VERSION) || '2024-10-21';
+const AZURE_AI = !!(AZURE_OPENAI_ENDPOINT && AZURE_OPENAI_KEY && AZURE_OPENAI_DEPLOYMENT);
+const AI = AZURE_AI ? 'Azure OpenAI' : ANTHROPIC_API_KEY ? 'Claude' : '';
 const BOO_VOICE = process.env.BOO_VOICE || process.env.KIKI_VOICE || 'en-US-AnaNeural';   // a child voice suits a little ghost
 const STT_LANGUAGE = process.env.STT_LANGUAGE || 'en-IN';            // language BOO listens for
 
@@ -80,28 +88,43 @@ async function tts(text, squeak, fast) {
   return Buffer.from(await r.arrayBuffer());
 }
 
-// ---------- optional: Claude grammar & tone check ----------
+// ---------- optional: an AI model writes BOO's replies and checks grammar and tone ----------
 function coachPrompt({ text, mode, scene, opener, history }) {
   const convo = (history || []).slice(-8).map(h => (h.r === 'u' ? 'Learner: ' : 'BOO: ') + h.t).join('\n');
   return `You are BOO, a cheerful little ghost mascot who wears headphones and coaches English communication for learners (often Indian school students or young professionals). Be warm, short and encouraging, like a friendly app character.
 Mode: ${mode === 'repeat'
     ? "repeat — like Talking Tom, BOO repeats the learner's sentence back, corrected. Keep the corrected sentence as close to their words as possible; change only what is wrong. reply can be empty"
-    : 'coach — reply, and check grammar, word choice and whether the tone fits the situation'}.
+    : mode === 'chat'
+      ? 'chat — a friendly spoken conversation. Answer what the learner actually said (answer their question, react to their news), then ask one short follow-up question so they keep talking. Never repeat a question you already asked. Also check their grammar and word choice'
+      : 'coach — reply, and check grammar, word choice and whether the tone fits the situation'}.
 Situation: ${scene || 'Free talk'}${opener ? ` (BOO plays the other person; BOO opened with: "${opener}")` : ''}.
 Conversation so far:
 ${convo || '(none)'}
 The learner just said: """${String(text).slice(0, 500)}"""
 Return ONLY JSON: {"reply": "BOO's in-character reply, max 2 short sentences, simple English", "corrected": "the learner's sentence rewritten naturally and correctly (same meaning)", "mistakes": [{"wrong":"exact words","right":"fix","why":"under 14 words, kid-friendly"}], "tone": "one or two words e.g. casual, polite, formal, too blunt", "fit": "one short line: does this suit the situation?", "score": 0-100, "tip": "one practical tip"}. Ignore missing final punctuation and capital letters in speech. If it is perfect, mistakes is [].`;
 }
-async function check(body) {
+async function askAzure(prompt) {
+  const url = `${AZURE_OPENAI_ENDPOINT}/openai/deployments/${encodeURIComponent(AZURE_OPENAI_DEPLOYMENT)}/chat/completions?api-version=${AZURE_OPENAI_API_VERSION}`;
+  const call = body => fetch(url, { method: 'POST', headers: { 'api-key': AZURE_OPENAI_KEY, 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ messages: [{ role: 'user', content: prompt }] }, body)) });
+  // newer models take max_completion_tokens (and spend some of it thinking); older ones only know max_tokens
+  let r = await call({ max_completion_tokens: 2000, response_format: { type: 'json_object' } });
+  if (r.status === 400) r = await call({ max_tokens: 700 });
+  if (!r.ok) throw new Error('Azure OpenAI failed: ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  const j = await r.json();
+  return String((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '');
+}
+async function askClaude(prompt) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: ANTHROPIC_MODEL, max_tokens: 700, messages: [{ role: 'user', content: coachPrompt(body) }] })
+    body: JSON.stringify({ model: ANTHROPIC_MODEL, max_tokens: 700, messages: [{ role: 'user', content: prompt }] })
   });
   if (!r.ok) throw new Error('Claude failed: ' + r.status + ' ' + (await r.text()).slice(0, 200));
   const j = await r.json();
-  const t = (j.content || []).map(c => c.text || '').join('');
+  return (j.content || []).map(c => c.text || '').join('');
+}
+async function check(body) {
+  const t = await (AZURE_AI ? askAzure : askClaude)(coachPrompt(body));
   const m = t.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('No JSON in reply');
   return JSON.parse(m[0]);
@@ -110,7 +133,7 @@ async function check(body) {
 // ---------- the four things the page can ask for ----------
 const ROUTES = {
   async config(req, res) {
-    send(res, 200, { region: SPEECH_REGION, sttLanguage: STT_LANGUAGE, ai: !!ANTHROPIC_API_KEY });
+    send(res, 200, { region: SPEECH_REGION, sttLanguage: STT_LANGUAGE, ai: !!AI });
   },
   async token(req, res) {
     if (limited(req)) return send(res, 429, { error: 'slow down' });
@@ -125,7 +148,7 @@ const ROUTES = {
   },
   async check(req, res) {
     if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
-    if (!ANTHROPIC_API_KEY) return send(res, 501, { error: 'no AI key; page uses offline checks' });
+    if (!AI) return send(res, 501, { error: 'no AI key; page uses offline checks' });
     if (limited(req, 30)) return send(res, 429, { error: 'slow down' });
     send(res, 200, await check(await readBody(req)));
   }
@@ -165,5 +188,5 @@ if (require.main === module) {
     console.error('\n  Missing SPEECH_KEY or SPEECH_REGION. Copy .env.example to .env and fill them in.\n');
     process.exit(1);
   }
-  http.createServer(handler).listen(PORT, () => console.log(`\n  BOO is ready:  http://localhost:${PORT}\n  Azure region: ${SPEECH_REGION} · Claude grammar check: ${ANTHROPIC_API_KEY ? 'on' : 'off (offline rules)'}\n`));
+  http.createServer(handler).listen(PORT, () => console.log(`\n  BOO is ready:  http://localhost:${PORT}\n  Azure region: ${SPEECH_REGION} · AI replies and grammar check: ${AI ? 'on (' + AI + ')' : 'off (built-in rules)'}\n`));
 }
